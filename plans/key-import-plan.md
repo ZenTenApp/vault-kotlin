@@ -1,6 +1,6 @@
 # Key import ("Move to Vault") plan
 
-Status: design settled through a design-tree review; not yet implemented. Nothing in this document describes shipped behavior.
+Status: design; not yet implemented. Nothing in this document describes shipped behavior.
 
 ## Goal
 
@@ -31,9 +31,9 @@ A same-signature consumer app can move one of its existing local Ed25519 SSH key
 1. If Vault is locked, the device-auth gate runs first and then resumes the same confirmation screen. The pending payload is held in memory only; cancelling returns `RESULT_CANCELED`.
 2. Preconditions: Vault Key setup and backup quorum complete, fewer than 99 keys, well-formed payload. A failure is explained in Vault's UI, returns a distinct result code, and keeps no pending state. The user fixes the issue and taps again in the consumer.
 3. The confirmation screen shows the editable name (pre-filled from the consumer's suggestion, with the creation rules: 3-128 characters, no "vault"), the fingerprint, and a field for the key's own passphrase. It uses `FLAG_SECURE` and a non-replayable launch.
-4. Vault decrypts the container with the entered passphrase to prove it is a valid Ed25519 key and to derive the backup identity, then discards the passphrase. A wrong passphrase shows an inline error and imports nothing.
+4. Vault decrypts the container with the entered passphrase to prove it is a valid Ed25519 key, then discards the passphrase. A wrong passphrase shows an inline error and imports nothing.
 5. Duplicates are detected by SSH public key or fingerprint. A duplicate is a no-op that returns `ALREADY_PRESENT` and never overwrites.
-6. A new key gets a fresh Vault-allocated creation ID, with `createdAt` set to the import time. The consumer's original date is display metadata only. The 99-key cap applies.
+6. A new key uses the consumer's original created_at passed to vault with payload. The 99-key cap applies.
 7. Vault saves locally and goes straight to targeted consolidation. It skips the mandatory export and paste-back, because the consumer already holds a copy.
 
 ## Result and deletion
@@ -92,8 +92,8 @@ sequenceDiagram
         V->>V: Parse payload, check preconditions
         V-->>User: Confirmation screen with name, fingerprint, passphrase
         User->>V: Confirm name and enter key passphrase
-        V->>V: Decrypt container, derive backup identity, discard passphrase
-        V->>S: Duplicate check, allocate creation ID, save locally
+        V->>V: Decrypt container, discard passphrase
+        V->>S: Duplicate check, save locally
         S-->>V: Saved
         S->>S: Targeted consolidation, asynchronous
         V-->>C: RESULT_OK with creation ID, fingerprint, ADDED or ALREADY_PRESENT
