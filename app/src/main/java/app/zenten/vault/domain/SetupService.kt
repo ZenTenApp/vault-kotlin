@@ -245,10 +245,11 @@ data class VaultKeySetupState(
 
 /**
  * Explains which part of the two-type Vault Key quorum is missing, without naming a source
- * credential or implying that a partially successful backup is a usable one.
+ * credential or implying that a partially successful backup is a usable one. These strings
+ * reach the UI, so they use the user-facing name "Chain Sync" for the Brave Sync protocol.
  */
 internal fun KeyConsolidationEngine.VaultKeyBackupResult.quorumFailureMessage(): String = when {
-    !relayQuorum && !braveQuorum -> "VaultKey backup needs at least one relay and one Brave Sync server"
+    !relayQuorum && !braveQuorum -> "VaultKey backup needs at least one relay and one Chain Sync server"
     !relayQuorum -> "VaultKey backup did not reach relay quorum"
-    else -> "VaultKey backup did not reach Brave Sync quorum"
+    else -> "VaultKey backup did not reach Chain Sync quorum"
 }
