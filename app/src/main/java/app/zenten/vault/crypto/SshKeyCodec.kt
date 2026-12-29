@@ -211,21 +211,30 @@ object SshKeyCodec {
         // hybrid must never be built around an existing Ed25519 seed.
         val mldsaSeed = ByteArray(SEED_BYTES).also(random::nextBytes)
         val ed25519Seed = ByteArray(SEED_BYTES).also(random::nextBytes)
-        val public = publicKeyOf(mldsaSeed, ed25519Seed)
-        val publicBlob = publicKeyBlob(public)
-        val comment = createdAt.toString()
-        val check = ByteArray(4).also(random::nextBytes)
-        val privateBlob = check + check + publicBlob + sshString(mldsaSeed + ed25519Seed) +
-            sshString(comment.toByteArray(StandardCharsets.UTF_8))
-        mldsaSeed.fill(0)
-        ed25519Seed.fill(0)
         val salt = ByteArray(16).also(random::nextBytes)
+        val comment = createdAt.toString()
+        val publicBlob: ByteArray
+        val encryptedPrivate: ByteArray
+        try {
+            publicBlob = publicKeyBlob(publicKeyOf(mldsaSeed, ed25519Seed))
+            val check = ByteArray(4).also(random::nextBytes)
+            val privateSection = paddedPrivateSection(check, publicBlob, mldsaSeed, ed25519Seed, comment)
+            try {
+                encryptedPrivate = encryptBcrypt(privateSection, salt, rounds, passphrase)
+            } finally {
+                // Like the blob in [parse], this holds both seeds in the clear.
+                privateSection.fill(0)
+            }
+        } finally {
+            mldsaSeed.fill(0)
+            ed25519Seed.fill(0)
+        }
         val options = sshString(salt) + uint(rounds)
         val containerFields = OpenSshEncryption(
             Aes256Ctr.toByteArray(),
             Bcrypt.toByteArray(),
             options,
-            encryptBcrypt(pad(privateBlob, AES_BLOCK_BYTES), salt, rounds, passphrase),
+            encryptedPrivate,
         )
         val container = magic + sshString(containerFields.cipherName) + sshString(containerFields.kdfName) + sshString(containerFields.kdfOptions) +
             uint(1) + sshString(publicBlob) + sshString(containerFields.privateSection)
@@ -374,9 +383,29 @@ object SshKeyCodec {
         padding.forEachIndexed { index, byte -> require(byte.toInt() and 0xff == index + 1) { "Invalid OpenSSH private-key padding" } }
     }
 
-    private fun pad(input: ByteArray, blockSize: Int): ByteArray {
-        val count = blockSize - (input.size % blockSize)
-        return input + ByteArray(count) { (it + 1).toByte() }
+    /**
+     * Serializes the private section that gets encrypted, including its 1, 2, 3… padding.
+     *
+     * Everything is written straight into one array of the final size. Joining arrays with `+`
+     * would leave a copy of the seeds in memory at every step, and the caller could not wipe them.
+     */
+    private fun paddedPrivateSection(
+        check: ByteArray,
+        publicBlob: ByteArray,
+        mldsaSeed: ByteArray,
+        ed25519Seed: ByteArray,
+        comment: String,
+    ): ByteArray {
+        val commentField = sshString(comment.toByteArray(StandardCharsets.UTF_8))
+        val size = 2 * check.size + publicBlob.size + Int.SIZE_BYTES + 2 * SEED_BYTES + commentField.size
+        val paddingSize = AES_BLOCK_BYTES - size % AES_BLOCK_BYTES
+        val buffer = ByteBuffer.allocate(size + paddingSize)
+        // The check value is stored twice so a reader can detect a wrong passphrase.
+        buffer.put(check).put(check).put(publicBlob)
+        buffer.putInt(2 * SEED_BYTES).put(mldsaSeed).put(ed25519Seed)
+        buffer.put(commentField)
+        repeat(paddingSize) { buffer.put((it + 1).toByte()) }
+        return buffer.array()
     }
 
     private fun decodePem(input: String): ByteArray {
