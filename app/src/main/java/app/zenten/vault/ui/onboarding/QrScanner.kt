@@ -5,13 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
@@ -72,8 +76,30 @@ internal object QrFrameDecoder {
     }
 }
 
-/** Minimum gap between delivered results, so an invalid code does not flood the UI. */
-private const val ResultThrottleMillis = 1_000L
+/**
+ * Drops repeats of the code the camera is still looking at, so it does not flood the UI.
+ *
+ * Only an identical text is held back. A key arrives as a sequence of different codes shown for
+ * under a second each, so pausing after every result would skip parts.
+ */
+internal class RepeatedScanFilter(private val repeatAfterMillis: Long = 1_000L) {
+    private var lastText: String? = null
+    private var lastDeliveredAt = 0L
+
+    /** Returns true when [text], read at [nowMillis], should be reported. */
+    fun accept(text: String, nowMillis: Long): Boolean {
+        if (text == lastText && nowMillis - lastDeliveredAt < repeatAfterMillis) return false
+        lastText = text
+        lastDeliveredAt = nowMillis
+        return true
+    }
+}
+
+/**
+ * Frame size requested for decoding. CameraX defaults to 640x480, which leaves too few pixels per
+ * module for the denser codes a hybrid key needs.
+ */
+private val AnalysisResolution = Size(1280, 720)
 
 /**
  * Live camera preview that reports the text of QR codes it sees via [onScanned].
@@ -190,7 +216,7 @@ private fun CameraPreview(
     DisposableEffect(lifecycleOwner) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
-        var lastDelivered = 0L
+        val repeatFilter = RepeatedScanFilter()
         providerFuture.addListener({
             // Both obtaining the provider and binding can fail on real devices, so any failure
             // is reported to the UI instead of leaving an empty square.
@@ -200,13 +226,23 @@ private fun CameraPreview(
                 val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            // Falls back to the nearest size, so a camera without it still works.
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    AnalysisResolution,
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build(),
+                    )
                     .build()
                 analysis.setAnalyzer(analysisExecutor) { image ->
                     image.use { frame ->
-                        val now = System.currentTimeMillis()
-                        if (!currentEnabled || now - lastDelivered < ResultThrottleMillis) return@use
+                        if (!currentEnabled) return@use
                         val text = frame.decodeQr() ?: return@use
-                        lastDelivered = now
+                        if (!repeatFilter.accept(text, SystemClock.elapsedRealtime())) return@use
                         // Hop to the main thread: the callback mutates Compose state.
                         previewView.post { currentOnScanned(text) }
                     }

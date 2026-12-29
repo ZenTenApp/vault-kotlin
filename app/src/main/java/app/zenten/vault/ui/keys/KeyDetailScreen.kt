@@ -249,6 +249,7 @@ private fun SshPublicKeyCard(publicKey: String) {
             )
             CopyableIdentityValue(
                 value = publicKey,
+                displayValue = shortenPublicKeyLine(publicKey),
                 clipboardLabel = "SSH public key",
                 contentDescription = "Copy SSH public key",
                 breakAnywhere = true,
@@ -283,11 +284,13 @@ private fun SshKeyCard(fingerprint: String, kdfRounds: String) {
     }
 }
 
+/** Shows [displayValue], but always copies the complete [value]. */
 @Composable
 private fun CopyableIdentityValue(
     value: String,
     clipboardLabel: String,
     contentDescription: String,
+    displayValue: String = value,
     breakAnywhere: Boolean = false,
 ) {
     val clipboard = LocalClipboard.current
@@ -305,9 +308,9 @@ private fun CopyableIdentityValue(
             if (breakAnywhere) {
                 // Zero-width breaks after every character let the line breaker wrap at any
                 // character instead of only spaces/slashes, so lines fill evenly.
-                value.forEach { append(it.toString()); append('\u200B') }
+                displayValue.forEach { append(it.toString()); append('\u200B') }
             } else {
-                append(value)
+                append(displayValue)
             }
             append(" ")
             appendInlineContent(copyIconId, alternateText = "copy")
@@ -406,6 +409,20 @@ internal fun formatSshPublicKey(privateKey: String?, comment: String): String =
         runCatching { SshKeyCodec.publicKeyLine(SshKeyCodec.publicKeyFromEncryptedPrivateKey(it), comment) }
             .getOrNull()
     } ?: "Unavailable"
+
+/**
+ * Shortens a public-key line for display. A hybrid key's line is over 1,800 characters, which would
+ * push everything else off the screen.
+ *
+ * The end is kept as well as the start, because every key of one type starts with the same
+ * characters, so the end is what tells two keys apart.
+ */
+internal fun shortenPublicKeyLine(line: String): String =
+    if (line.length <= PUBLIC_KEY_HEAD_CHARS + PUBLIC_KEY_TAIL_CHARS) line
+    else line.take(PUBLIC_KEY_HEAD_CHARS) + "…" + line.takeLast(PUBLIC_KEY_TAIL_CHARS)
+
+private const val PUBLIC_KEY_HEAD_CHARS = 64
+private const val PUBLIC_KEY_TAIL_CHARS = 32
 
 internal fun formatSshFingerprint(privateKey: String?): String =
     privateKey?.let { runCatching { SshKeyCodec.fingerprintFromEncryptedPrivateKey(it) }.getOrNull() }

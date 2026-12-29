@@ -27,6 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -37,6 +40,7 @@ import app.zenten.vault.ui.components.PasteError
 import app.zenten.vault.ui.components.SensitiveClipboard
 import app.zenten.vault.ui.components.VaultPillButton
 import app.zenten.vault.ui.components.VaultScreenScaffold
+import app.zenten.vault.ui.keys.KeyQrAssembler
 
 /** Where the first step of the import flow obtains the VaultKey text. */
 enum class KeySource {
@@ -153,21 +157,56 @@ fun SshSetupScreen(
                     )
                     if (keySource == KeySource.QR_SCAN) {
                         Spacer(Modifier.height(16.dp))
+                        // Remembered inside this step on purpose: coming back from the passphrase
+                        // step starts a new collection, so the same key can be scanned again.
+                        val assembler = remember { KeyQrAssembler() }
+                        var progress by remember { mutableStateOf<KeyQrAssembler.Result.Progress?>(null) }
+                        // Same checks as a paste; an invalid key just shows the error while the
+                        // camera keeps looking for the right one.
+                        fun import(text: String) {
+                            progress = null
+                            when (val result = ImportedKeyValidator.validate(text)) {
+                                is ImportedKeyValidation.Invalid -> clipboardError = result.error
+                                is ImportedKeyValidation.Valid -> {
+                                    clipboardError = null
+                                    keyInput = result.normalizedKey
+                                    step = SetupStep.PASSPHRASE
+                                }
+                            }
+                        }
                         QrScanner(
                             enabled = !state.inProgress,
                             onScanned = { scanned ->
-                                // Same checks as a paste; an invalid code just shows the error
-                                // while the camera keeps looking for the right one.
-                                when (val result = ImportedKeyValidator.validate(scanned)) {
-                                    is ImportedKeyValidation.Invalid -> clipboardError = result.error
-                                    is ImportedKeyValidation.Valid -> {
+                                when (val result = assembler.add(scanned)) {
+                                    // Some other QR code. The validator explains what is wrong,
+                                    // and parts collected so far are kept.
+                                    KeyQrAssembler.Result.NotAPart ->
+                                        if (progress == null) import(scanned)
+                                    KeyQrAssembler.Result.AlreadyCompleted -> Unit
+                                    is KeyQrAssembler.Result.Progress -> {
                                         clipboardError = null
-                                        keyInput = result.normalizedKey
-                                        step = SetupStep.PASSPHRASE
+                                        progress = result
+                                    }
+                                    is KeyQrAssembler.Result.Complete -> import(result.text)
+                                    KeyQrAssembler.Result.Corrupt -> {
+                                        progress = null
+                                        clipboardError = PasteError(R.string.qr_scan_corrupt_error)
                                     }
                                 }
                             },
                         )
+                        progress?.let {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = stringResource(R.string.qr_scan_progress, it.received, it.total),
+                                style = MaterialTheme.typography.titleSmall,
+                                textAlign = TextAlign.Center,
+                                // Announced by screen readers, since the user is aiming the camera.
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
                     }
                 }
 

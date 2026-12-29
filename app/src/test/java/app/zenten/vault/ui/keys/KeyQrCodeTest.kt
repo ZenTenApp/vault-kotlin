@@ -7,27 +7,43 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.random.Random
 
 class KeyQrCodeTest {
     @Test
-    fun notes_export_text_round_trips_through_the_qr_code_unchanged() {
+    fun notes_export_text_round_trips_through_the_qr_codes_unchanged() {
         val key = Key(
             createdAt = 1_700_000_000_000_000L,
             zenTenKey = goldenEncryptedKey(),
-            keyName = "Personal key",
+            // Outside Latin-1, including a surrogate pair: ZXing would replace these by default.
+            keyName = "ذاتی key 🔑",
         )
         val payload = LocalKeyBackupShare.keyExportText(key)
 
-        val decoded = decode(KeyQrCode.encode(payload))
+        val assembler = KeyQrAssembler()
+        val results = KeyQrParts.split(payload).shuffled(Random(1)).map { assembler.add(decode(KeyQrCode.encode(it))) }
 
-        // The QR must carry exactly the export text, byte for byte, so scanning it yields the same content.
-        assertEquals(payload, decoded)
+        // The codes must carry exactly the export text, so scanning them yields the same content.
+        assertEquals(KeyQrAssembler.Result.Complete(payload), results.last())
+        assertTrue(results.dropLast(1).all { it is KeyQrAssembler.Result.Progress })
+    }
+
+    @Test
+    fun each_code_of_a_real_key_stays_coarse_enough_to_scan() {
+        val key = Key(createdAt = 1_700_000_000_000_000L, zenTenKey = goldenEncryptedKey(), keyName = "k")
+        val widths = KeyQrParts.split(LocalKeyBackupShare.keyExportText(key)).map { KeyQrCode.encode(it).width }
+
+        assertEquals(7, widths.size)
+        // Version 20 is 97 modules, about 7 camera pixels per module at the requested frame height.
+        assertTrue(widths.all { it <= 97 }, "widths: $widths")
+        assertEquals(1, widths.distinct().size, "codes should not change size while cycling")
     }
 
     @Test
     fun matrix_is_square_and_has_no_margin_of_its_own() {
-        val matrix = KeyQrCode.encode("VaultKey")
+        val matrix = KeyQrCode.encode("Vault")
 
         assertEquals(matrix.width, matrix.height)
         // Version 1 is 21 modules; the 4-module quiet zone is drawn by the UI, not the matrix.
@@ -61,12 +77,12 @@ class KeyQrCodeTest {
         return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
     }
 
-    /** Encrypted Ed25519 key from the golden crypto vectors, the same fixture the export tests use. */
+    /** Encrypted hybrid key from the golden crypto vectors, the same fixture the export tests use. */
     private fun goldenEncryptedKey(): String {
         val json = requireNotNull(javaClass.getResourceAsStream("/golden/crypto-vectors.json"))
             .bufferedReader()
             .use { it.readText() }
-        return Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+        return Regex("\\\"encryptedHybridPem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
             .find(json)!!
             .groupValues[1]
             .replace("\\n", "\n")

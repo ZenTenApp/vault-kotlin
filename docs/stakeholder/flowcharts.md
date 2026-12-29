@@ -33,7 +33,7 @@ flowchart TD
     GeneratedProgress -->|Confirm Backup pending| CreateConfirmBackup
     GeneratedProgress -->|Secret Combinations pending| CreateSecrets
     Welcome -->|"Login with VaultKey"| VaultKeySetup["Set up Vault Key"]
-    Welcome -->|"Login with QR Code"| VaultKeyScan["Scan VaultKey QR code (same checks as paste)"]
+    Welcome -->|"Login with QR Code"| VaultKeyScan["Scan every VaultKey QR code in the sequence, in any order (same checks as paste)"]
     VaultKeyScan -->|Valid VaultKey| VaultKeySetup
     Welcome -->|"Recover VaultKey"| RecoverSecrets["Enter 8 saved Secret Combinations"]
     RecoverSecrets --> RecoverValid{"24 values in range with valid BIP-39 checksum?"}
@@ -58,7 +58,7 @@ flowchart TD
     CreateMatch -->|No| CreateMismatch["Inline error; nothing created"]
     CreateMismatch --> CreateConfirm
     CreateMatch -->|Yes| CreateProgressScreen["Creating VaultKey: no Back; warn not to close app"]
-    CreateProgressScreen --> CreateGenerate["Show creation stage; generate encrypted Ed25519 VaultKey"]
+    CreateProgressScreen --> CreateGenerate["Show creation stage; generate encrypted ssh-mldsa44-ed25519 VaultKey"]
     CreateGenerate -->|Failure| CreateGenerateFailed["Return to confirmation with generic retry message; nothing created"]
     CreateGenerateFailed --> CreateConfirm
     CreateGenerate -->|Success| CreateStore["Show secure-save stage; store generated Vault Key locally"]
@@ -107,10 +107,10 @@ flowchart TD
     DetailPassphrase -->|"No"| DetailPassphrase
     DetailPassphrase -->|"Yes, notes"| DetailExport["Choose an app to receive the self-describing export"]
     DetailPassphrase -->|"Yes, clipboard"| DetailClipboard["Copy the self-describing export text to the clipboard, marked sensitive; cleared after 60 s"]
-    DetailPassphrase -->|"Yes, QR code"| DetailQr["Show the self-describing export text as a QR code in a dialog"]
+    DetailPassphrase -->|"Yes, QR code"| DetailQr["Show the self-describing export text as a repeating sequence of QR codes in a dialog"]
     Vault Key -->|"Show VaultKey as QR Code"| VaultKeyPassphrase{"Passphrase matches VaultKey?"}
     VaultKeyPassphrase -->|"No"| VaultKeyPassphrase
-    VaultKeyPassphrase -->|"Yes"| VaultKeyQr["Show the self-describing VaultKey export text as a QR code in a dialog"]
+    VaultKeyPassphrase -->|"Yes"| VaultKeyQr["Show the self-describing VaultKey export text as a repeating sequence of QR codes in a dialog"]
     Vault Key -->|"Back"| Settings
 ```
 
@@ -124,7 +124,7 @@ After passphrase verification, the dedicated **Creating VaultKey** screen blocks
 flowchart TD
     Start["Select Paste VaultKey"] --> Clipboard{"Clipboard text read and current entry cleared?"}
     Clipboard -->|No| PasteError["Show safe error and remain on paste step"]
-    Clipboard -->|Yes| KeyFormat{"Supported encrypted OpenSSH-v1 Ed25519 container with 128-8192 bcrypt rounds?"}
+    Clipboard -->|Yes| KeyFormat{"Supported encrypted OpenSSH-v1 ssh-mldsa44-ed25519 container with 128-8192 bcrypt rounds?"}
     KeyFormat -->|No| PasteError
     KeyFormat -->|Formatted key, work factor outside the band| RoundsError["Show the declared rounds and the accepted band, then remain on paste step"]
     KeyFormat -->|Yes| Passphrase["Keep key off-screen and enter key passphrase"]
@@ -158,7 +158,7 @@ flowchart TD
     Verify -->|Yes| EnterName["Enter mandatory key name, 3-128 characters"]
     EnterName --> Check{"Name valid, Vault Key quorum complete, and fewer than 99 associated keys?"}
     Check -->|No| Rejected
-    Check -->|Yes| Generate["Generate encrypted Ed25519 OpenSSH key"]
+    Check -->|Yes| Generate["Generate encrypted ssh-mldsa44-ed25519 OpenSSH key"]
     Generate --> Save["Save key locally and record pending export"]
     Save --> Queue["Queue targeted background consolidation"]
     Queue --> Export["Export Key screen"]

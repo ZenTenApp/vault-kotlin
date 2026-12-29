@@ -2,7 +2,7 @@
 
 ## Purpose
 
-ZenTen Vault helps people manage SSH credentials without tying recovery to a single vendor key. A person begins with a passphrase-protected Ed25519 OpenSSH private key for their Vault Key. The app uses it to set up a vault, create associated keys, and automatically recover associated keys found after the vault is set up on another device.
+ZenTen Vault helps people manage SSH credentials without tying recovery to a single vendor key. A person begins with a passphrase-protected `ssh-mldsa44-ed25519` OpenSSH private key for their Vault Key. The app uses it to set up a vault, create associated keys, and automatically recover associated keys found after the vault is set up on another device.
 
 ## Who it is for
 
@@ -11,7 +11,7 @@ The intended user already understands the value of SSH keys and needs separate c
 ## What the app helps a user do
 
 - Set up a vault using an existing Vault Key.
-- Create associated Ed25519 SSH keys.
+- Create associated `ssh-mldsa44-ed25519` SSH keys.
 - View an associated key's public information and, after an explicit confirmation, its private key.
 - Check whether backup copies are known to be available.
 - Retry a backup check when a connection or remote destination has a problem.

@@ -30,17 +30,24 @@ class ImportedKeyValidatorTest {
     }
 
     @Test
+    fun ed25519_key_is_rejected_as_unsupported() {
+        assertEquals(R.string.ssh_setup_clipboard_invalid_error, errorOf(goldenPem("encryptedEd25519Pem")))
+    }
+
+    @Test
     fun valid_key_is_accepted_and_normalized() {
         val result = ImportedKeyValidator.validate(goldenEncryptedKey())
         assertTrue(result is ImportedKeyValidation.Valid)
     }
 
-    /** Encrypted Ed25519 key from the golden crypto vectors, the same fixture the export tests use. */
-    private fun goldenEncryptedKey(): String {
+    /** Encrypted hybrid key from the golden crypto vectors, the same fixture the export tests use. */
+    private fun goldenEncryptedKey(): String = goldenPem("encryptedHybridPem")
+
+    private fun goldenPem(name: String): String {
         val json = requireNotNull(javaClass.getResourceAsStream("/golden/crypto-vectors.json"))
             .bufferedReader()
             .use { it.readText() }
-        return Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+        return Regex("\\\"$name\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
             .find(json)!!
             .groupValues[1]
             .replace("\\n", "\n")

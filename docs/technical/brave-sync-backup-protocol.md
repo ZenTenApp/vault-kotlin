@@ -54,7 +54,7 @@ flowchart TD
     Absent -->|No| Identical{"Existing record has the same canonical key and decoded label?"}
     Identical -->|Yes| Success["Idempotent success"]
     Identical -->|No| Conflict["Fail the source; never overwrite"]
-    Absent -->|Yes| Canon["canonicalKey: normalize to single-line Base64 and validate the Ed25519 OpenSSH key"]
+    Absent -->|Yes| Canon["canonicalKey: normalize to single-line Base64 and validate the ssh-mldsa44-ed25519 OpenSSH key"]
     Canon --> Build["PasswordEntityCodec builds the entity and its Nigori-encrypted payload"]
     Build --> Commit["COMMIT with a random commit ID"]
     Commit --> Entry{"response_type == 1 for the entry result?"}
@@ -90,7 +90,9 @@ Two encryption/validation layers must be distinguished:
 - **Outer layer — always done during indexing.** `PasswordReader.read` decrypts the Nigori payload of every non-deleted entity (`IV || AES-CBC ciphertext || HMAC-SHA256`), verifies the MAC, and parses URL/username/notes for each record. This is how presence is established, so a chain's record payloads are decrypted on every index pass; presence is not determined from ciphertext alone.
 - **Inner layer — done during restoration.** When a candidate is restored, its key is parsed with the session passphrase (`SshKeyCodec.parse` via `canonicalKey`) before anything is stored, so a record that does not decrypt with that passphrase is skipped as invalid rather than saved as a key that can never be unlocked or exported. The Vault Key's own inner check happens in the narrower `hasVaultKeyBackup` path. Because the index proves presence from IDs and the outer payload alone, a record whose outer payload decrypts and whose URL/username match the backup contract still counts as present even though restoration later rejects its key.
 
-Before any write, `canonicalKey` normalizes the value to the single-line Base64 form and parses it as an Ed25519 OpenSSH key. Malformed keys never reach the server.
+Before any write, `canonicalKey` normalizes the value to the single-line Base64 form and parses it as an `ssh-mldsa44-ed25519` OpenSSH key. Malformed keys never reach the server.
+
+litesync rejects a password entity whose `Specifics` exceed `LITESYNC_MAX_PASSWORD_SIZE`. An `ssh-mldsa44-ed25519` record needs up to 12,229 bytes, partly because the encrypted payload is stored twice, so the servers must allow 16,384. `BackupRecordSizeTest` fails if records outgrow that value or the relays' 8,192-byte event limit.
 
 ## Credential derivation
 

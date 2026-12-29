@@ -34,12 +34,12 @@ class KeysListFormattingTest {
         val pem = requireNotNull(javaClass.getResourceAsStream("/golden/crypto-vectors.json"))
             .bufferedReader()
             .use { it.readText() }
-        val encodedKey = Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+        val encodedKey = Regex("\\\"encryptedHybridPem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
             .find(pem)!!
             .groupValues[1]
             .replace("\\n", "\n")
 
-        assertEquals("SHA256:tX0ZrsNLIB/ZlRK3vy/HsWIIkyBNhYhCSGmtqtxJcWo", formatSshFingerprint(encodedKey))
+        assertEquals("SHA256:oYDwfLMKPmUgiClXDmdHcs5WSjwsueLMXd0lGIvjGyg", formatSshFingerprint(encodedKey))
         assertEquals("Unavailable", formatSshFingerprint(null))
         assertEquals("Unavailable", formatSshFingerprint("invalid"))
     }
@@ -49,17 +49,28 @@ class KeysListFormattingTest {
         val pem = requireNotNull(javaClass.getResourceAsStream("/golden/crypto-vectors.json"))
             .bufferedReader()
             .use { it.readText() }
-        val encodedKey = Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+        val encodedKey = Regex("\\\"encryptedHybridPem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
             .find(pem)!!
             .groupValues[1]
             .replace("\\n", "\n")
 
-        assertEquals(
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMlBKiSzOJLCh5/M3g7uPNG/q8mnI5b0KcZeCRSNVqMc",
-            formatSshPublicKey(encodedKey, comment = ""),
-        )
+        val expected = Regex("\"sshPublicKeyLine\"\\s*:\\s*\"([^\"]+)\"").find(pem)!!.groupValues[1]
+        assertTrue(expected.startsWith("ssh-mldsa44-ed25519 "))
+        assertEquals(expected, formatSshPublicKey(encodedKey, comment = ""))
         assertEquals("Unavailable", formatSshPublicKey(null, comment = ""))
         assertEquals("Unavailable", formatSshPublicKey("invalid", comment = ""))
+    }
+
+    @Test
+    fun `long public key line is shortened but keeps its type and distinguishing end`() {
+        val line = "ssh-mldsa44-ed25519 " + "A".repeat(1_800) + "uniqueEnd"
+        val shown = shortenPublicKeyLine(line)
+
+        assertTrue(shown.startsWith("ssh-mldsa44-ed25519 "))
+        assertTrue(shown.contains("…"))
+        assertTrue(shown.endsWith("uniqueEnd"))
+        assertTrue(shown.length < 100)
+        assertEquals("Unavailable", shortenPublicKeyLine("Unavailable"))
     }
 
     @Test
@@ -67,7 +78,7 @@ class KeysListFormattingTest {
         val pem = requireNotNull(javaClass.getResourceAsStream("/golden/crypto-vectors.json"))
             .bufferedReader()
             .use { it.readText() }
-        val encodedKey = Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+        val encodedKey = Regex("\\\"encryptedHybridPem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
             .find(pem)!!
             .groupValues[1]
             .replace("\\n", "\n")

@@ -171,7 +171,7 @@ class BraveSyncBackupService(
 
     private fun canonicalKey(value: String, passphrase: CharArray): String {
         val normalized = SshKeyCodec.normalizeToSingleLineBase64(value)
-        SshKeyCodec.parse(normalized, passphrase) // require a valid Ed25519 OpenSSH key
+        SshKeyCodec.parse(normalized, passphrase) // require a valid ssh-mldsa44-ed25519 OpenSSH key
         return normalized
     }
 

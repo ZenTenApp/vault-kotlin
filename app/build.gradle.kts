@@ -164,7 +164,7 @@ dependencies {
 
     implementation(libs.okhttp)
     // BouncyCastle: SSH-side crypto only (OpenSSH v1 parse, bcrypt_pbkdf, AES-CTR,
-    // Ed25519) — the non-standard half no library exposes the raw seed for.
+    // ML-DSA-44 + Ed25519) — the non-standard half no library exposes the raw seed for.
     implementation(libs.bouncycastle.prov)
     // Apache MINA provides the OpenSSH-compatible bcrypt_pbkdf primitive. We retain
     // ownership of the container/decrypt parser so raw Ed25519 seed extraction is explicit.

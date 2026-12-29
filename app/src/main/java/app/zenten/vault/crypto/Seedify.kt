@@ -4,7 +4,7 @@ import com.vitorpamplona.quartz.nip06KeyDerivation.Bip39Mnemonics
 import java.security.MessageDigest
 import java.time.Instant
 
-/** ZenTen's no-prefix path: the raw 32-byte Ed25519 seed is BIP-39 entropy. */
+/** ZenTen's no-prefix path: the raw 32-byte Ed25519 seed of the hybrid key is BIP-39 entropy. */
 object Seedify {
     private const val SEED_SIZE_BYTES = 32
 

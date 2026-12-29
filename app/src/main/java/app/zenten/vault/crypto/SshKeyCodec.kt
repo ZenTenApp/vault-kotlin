@@ -2,6 +2,10 @@ package app.zenten.vault.crypto
 
 import org.apache.sshd.common.config.keys.loader.openssh.kdf.BCrypt
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyGenerationParameters
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyPairGenerator
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAPublicKeyParameters
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -11,10 +15,26 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** OpenSSH-v1 Ed25519 codec that exposes the seed deliberately hidden by JCA key APIs. */
+/**
+ * OpenSSH-v1 codec for the post-quantum hybrid key type `ssh-mldsa44-ed25519`.
+ *
+ * A hybrid key is two independent key pairs, ML-DSA-44 and Ed25519, stored side by side (IETF
+ * draft-ietf-sshm-composite-sigs). The codec exposes the Ed25519 seed, which JCA key APIs hide,
+ * because Vault derives the recovery words and backup identities from it.
+ */
 object SshKeyCodec {
     private val magic = "openssh-key-v1\u0000".toByteArray(StandardCharsets.US_ASCII)
-    private const val Ed25519 = "ssh-ed25519"
+
+    /** The only SSH key type Vault generates or accepts. */
+    const val KEY_TYPE = "ssh-mldsa44-ed25519"
+    private const val MLDSA44_PUBLIC_KEY_BYTES = 1312
+    private const val ED25519_PUBLIC_KEY_BYTES = 32
+
+    /** Both algorithms expand their private key from a seed of this size. */
+    private const val SEED_BYTES = 32
+
+    /** ML-DSA-44 public key followed by the Ed25519 public key. */
+    private const val PUBLIC_KEY_BYTES = MLDSA44_PUBLIC_KEY_BYTES + ED25519_PUBLIC_KEY_BYTES
     private const val Aes256Ctr = "aes256-ctr"
     private const val Bcrypt = "bcrypt"
 
@@ -80,6 +100,23 @@ object SshKeyCodec {
             "$MIN_BCRYPT_PBKDF_ROUNDS to $MAX_BCRYPT_PBKDF_ROUNDS rounds",
     )
 
+    /**
+     * Signals an SSH key of a type other than [KEY_TYPE], such as `ssh-ed25519`.
+     *
+     * Screens show it as the general "not a supported key" error. It is its own type so callers and
+     * tests can tell a well-formed key of another type from malformed input. The declared name is untrusted header text, so it is not in the message.
+     */
+    class UnsupportedKeyTypeException(val declaredType: String) :
+        IllegalArgumentException("Only $KEY_TYPE keys are supported")
+
+    /**
+     * A decrypted key.
+     *
+     * @property seed the **Ed25519** seed, the root of the recovery words and backup identities.
+     *   The ML-DSA seed is deliberately not exposed: it is used only for the SSH key itself, and
+     *   deriving anything from it would produce recovery words that match no backup.
+     * @property publicKey the ML-DSA-44 public key followed by the Ed25519 public key.
+     */
     data class ParsedKey(
         val seed: ByteArray,
         val publicKey: ByteArray,
@@ -100,17 +137,22 @@ object SshKeyCodec {
         val rounds: Int,
     )
 
-    /** Parses only passphrase-protected OpenSSH-v1 Ed25519 private keys. */
+    /** Parses only passphrase-protected OpenSSH-v1 [KEY_TYPE] private keys. */
     fun parse(privateKeyPem: String, passphrase: CharArray): ParsedKey {
         val container = readEncryptedContainer(privateKeyPem)
         val privateBlob = cryptBcrypt(Cipher.DECRYPT_MODE, container.encryptedPrivate, container.salt, container.rounds, passphrase)
-        return parsePrivateBlob(privateBlob, container.publicKey, encrypted = true)
+        return try {
+            parsePrivateBlob(privateBlob, container.publicKey, encrypted = true)
+        } finally {
+            // The blob holds both seeds in the clear; the caller gets its own copy of the one it needs.
+            privateBlob.fill(0)
+        }
     }
 
     /** Converts PEM, raw base64, or {"OPENSSH PRIVATE KEY":"..."} input to canonical single-line base64. */
     fun normalizeToSingleLineBase64(input: String): String = Base64.getEncoder().encodeToString(decodePem(input))
 
-    /** Validates the encrypted OpenSSH-v1 Ed25519 container without requiring its passphrase. */
+    /** Validates the encrypted OpenSSH-v1 [KEY_TYPE] container without requiring its passphrase. */
     fun validateAndNormalizeEncryptedPrivateKey(input: String): String {
         val container = readEncryptedContainer(input)
         return Base64.getEncoder().encodeToString(container.bytes)
@@ -129,20 +171,22 @@ object SshKeyCodec {
      * space, so a copied line stays a valid two-field entry.
      */
     fun publicKeyLine(publicKey: ByteArray, comment: String): String {
-        require(publicKey.size == 32) { "Ed25519 public key must be 32 bytes" }
-        val blob = sshString(Ed25519.toByteArray(StandardCharsets.US_ASCII)) + sshString(publicKey)
-        val keyLine = "$Ed25519 ${Base64.getEncoder().encodeToString(blob)}"
+        val keyLine = "$KEY_TYPE ${Base64.getEncoder().encodeToString(publicKeyBlob(publicKey))}"
         return if (comment.isBlank()) keyLine else "$keyLine $comment"
     }
 
     /** Fingerprint the SSH public-key wire blob, as ssh-keygen -E sha256 does. */
-    fun fingerprint(publicKey: ByteArray): String {
-        require(publicKey.size == 32) { "Ed25519 public key must be 32 bytes" }
-        val wire = sshString(Ed25519.toByteArray(StandardCharsets.US_ASCII)) + sshString(publicKey)
-        return "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(wire))
+    fun fingerprint(publicKey: ByteArray): String =
+        "SHA256:" + Base64.getEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(publicKeyBlob(publicKey)))
+
+    /** SSH wire encoding of a public key: the type name, then the combined raw public key. */
+    private fun publicKeyBlob(publicKey: ByteArray): ByteArray {
+        require(publicKey.size == PUBLIC_KEY_BYTES) { "$KEY_TYPE public key must be $PUBLIC_KEY_BYTES bytes" }
+        return sshString(KEY_TYPE.toByteArray(StandardCharsets.US_ASCII)) + sshString(publicKey)
     }
 
-    /** Extracts the Ed25519 public key from an encrypted OpenSSH-v1 key's unencrypted header. */
+    /** Extracts the combined public key from an encrypted OpenSSH-v1 key's unencrypted header. */
     fun publicKeyFromEncryptedPrivateKey(input: String): ByteArray =
         readEncryptedContainer(input).publicKey
 
@@ -150,7 +194,7 @@ object SshKeyCodec {
     fun fingerprintFromEncryptedPrivateKey(input: String): String =
         fingerprint(publicKeyFromEncryptedPrivateKey(input))
 
-    /** Generates an OpenSSH-v1 Ed25519 key encrypted with aes256-ctr and bcrypt_pbkdf. */
+    /** Generates an OpenSSH-v1 [KEY_TYPE] key encrypted with aes256-ctr and bcrypt_pbkdf. */
     fun generateEncrypted(
         createdAt: Long,
         passphrase: CharArray,
@@ -163,15 +207,18 @@ object SshKeyCodec {
         require(rounds in SUPPORTED_BCRYPT_PBKDF_ROUNDS) {
             "bcrypt KDF round count must be between $MIN_BCRYPT_PBKDF_ROUNDS and $MAX_BCRYPT_PBKDF_ROUNDS: $rounds"
         }
-        val private = Ed25519PrivateKeyParameters(random)
-        val seed = private.encoded
-        val public = private.generatePublicKey().encoded
-        val publicBlob = sshString(Ed25519.toByteArray(StandardCharsets.US_ASCII)) + sshString(public)
+        // Two fresh, independent seeds. The specification forbids reusing a component key, so a
+        // hybrid must never be built around an existing Ed25519 seed.
+        val mldsaSeed = ByteArray(SEED_BYTES).also(random::nextBytes)
+        val ed25519Seed = ByteArray(SEED_BYTES).also(random::nextBytes)
+        val public = publicKeyOf(mldsaSeed, ed25519Seed)
+        val publicBlob = publicKeyBlob(public)
         val comment = createdAt.toString()
         val check = ByteArray(4).also(random::nextBytes)
-        val privateBlob = check + check +
-            sshString(Ed25519.toByteArray(StandardCharsets.US_ASCII)) + sshString(public) + sshString(seed + public) +
+        val privateBlob = check + check + publicBlob + sshString(mldsaSeed + ed25519Seed) +
             sshString(comment.toByteArray(StandardCharsets.UTF_8))
+        mldsaSeed.fill(0)
+        ed25519Seed.fill(0)
         val salt = ByteArray(16).also(random::nextBytes)
         val options = sshString(salt) + uint(rounds)
         val containerFields = OpenSshEncryption(
@@ -211,34 +258,77 @@ object SshKeyCodec {
         val reader = SshReader(blob)
         val check1 = reader.uInt()
         require(check1 == reader.uInt()) { "Incorrect passphrase or corrupt OpenSSH key" }
-        require(reader.stringAscii() == Ed25519) { "Only ssh-ed25519 keys are supported" }
+        requireSupportedType(reader.stringAscii())
         val public = reader.bytes()
-        require(public.size == 32 && public.contentEquals(outerPublic)) { "OpenSSH public-key mismatch" }
-        val privateAndPublic = reader.bytes()
-        require(privateAndPublic.size == 64 && privateAndPublic.copyOfRange(32, 64).contentEquals(public)) { "Invalid Ed25519 private key" }
+        require(public.size == PUBLIC_KEY_BYTES && public.contentEquals(outerPublic)) { "OpenSSH public-key mismatch" }
+        val seeds = reader.bytes()
+        require(seeds.size == 2 * SEED_BYTES) { "Invalid $KEY_TYPE private key" }
         val comment = reader.stringUtf8()
         verifyPadding(reader.remaining())
-        val seed = privateAndPublic.copyOfRange(0, 32)
-        // The seed and the public key are two views of one identity: the SSH key shown/exported to
-        // the user comes from the public field, while the recovery words come from the seed. AES-CTR
-        // authenticates nothing, so every check above can pass on a corrupt or crafted blob whose
-        // seed belongs to a different key. Re-derive the public key from the seed and require the
-        // two identities to agree, otherwise the user could receive a key no server accepts or
-        // recover under an identity they never had.
-        require(publicKeyOf(seed).contentEquals(public)) {
-            "OpenSSH private key does not match its public key"
+        // The private field is `ML-DSA seed || Ed25519 seed`. An ssh-ed25519 private field is also
+        // 64 bytes but starts with the Ed25519 seed, so the order here must not be "simplified":
+        // returning the first half would silently produce the wrong recovery words.
+        val mldsaSeed = seeds.copyOfRange(0, SEED_BYTES)
+        val ed25519Seed = seeds.copyOfRange(SEED_BYTES, seeds.size)
+        // The seeds and the public key are two views of one identity: the SSH key shown/exported to
+        // the user comes from the public field, while the recovery words come from the Ed25519 seed.
+        // AES-CTR authenticates nothing, so every check above can pass on a corrupt or crafted blob
+        // whose seeds belong to a different key. Re-derive both public keys from the seeds and
+        // require the identities to agree, otherwise the user could receive a key no server accepts
+        // or recover under an identity they never had.
+        try {
+            require(publicKeyOf(mldsaSeed, ed25519Seed).contentEquals(public)) {
+                "OpenSSH private key does not match its public key"
+            }
+        } finally {
+            mldsaSeed.fill(0)
+            seeds.fill(0)
         }
-        return ParsedKey(seed, public, comment, encrypted)
+        return ParsedKey(ed25519Seed, public, comment, encrypted)
     }
 
-    /** Derives the Ed25519 public key that belongs to [seed], the counterpart of `generateEncrypted`. */
-    private fun publicKeyOf(seed: ByteArray): ByteArray = Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().encoded
+    private fun requireSupportedType(declaredType: String) {
+        if (declaredType != KEY_TYPE) throw UnsupportedKeyTypeException(declaredType)
+    }
+
+    /**
+     * Derives the combined public key that belongs to the two seeds.
+     *
+     * Generation and parsing share this function, so a key Vault creates always passes the check
+     * Vault applies when reading it. Internal so tests can run published key vectors through it.
+     */
+    internal fun publicKeyOf(mldsaSeed: ByteArray, ed25519Seed: ByteArray): ByteArray {
+        require(mldsaSeed.size == SEED_BYTES && ed25519Seed.size == SEED_BYTES) { "Seeds must be $SEED_BYTES bytes" }
+        // Bouncy Castle 1.79 has no public "ML-DSA key from seed" constructor, but its generator
+        // takes the seed as one 32-byte read from its random source, so the seed is supplied there.
+        val generator = MLDSAKeyPairGenerator().apply {
+            init(MLDSAKeyGenerationParameters(SingleSeedRandom(mldsaSeed), MLDSAParameters.ml_dsa_44))
+        }
+        val mldsaPublic = (generator.generateKeyPair().public as MLDSAPublicKeyParameters).encoded
+        return mldsaPublic + Ed25519PrivateKeyParameters(ed25519Seed, 0).generatePublicKey().encoded
+    }
+
+    /**
+     * Hands [seed] to a key generator as its only "random" read.
+     *
+     * Fails on any other request, so a library update that reads randomness differently breaks
+     * loudly instead of deriving a different key from the same seed.
+     */
+    private class SingleSeedRandom(private val seed: ByteArray) : SecureRandom() {
+        private var used = false
+
+        override fun nextBytes(bytes: ByteArray) {
+            check(!used && bytes.size == seed.size) { "Unexpected randomness request during ML-DSA key derivation" }
+            used = true
+            seed.copyInto(bytes)
+        }
+    }
 
     private fun readPublicBlob(blob: ByteArray): ByteArray {
         val reader = SshReader(blob)
-        require(reader.stringAscii() == Ed25519) { "Only ssh-ed25519 keys are supported" }
+        requireSupportedType(reader.stringAscii())
         val public = reader.bytes()
-        require(public.size == 32 && reader.atEnd()) { "Invalid Ed25519 public key" }
+        require(public.size == PUBLIC_KEY_BYTES && reader.atEnd()) { "Invalid $KEY_TYPE public key" }
         return public
     }
 

@@ -77,7 +77,7 @@ class VaultKeyDetailViewModelTest {
             .bufferedReader()
             .use { it.readText() }
             .let { json ->
-                Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+                Regex("\\\"encryptedHybridPem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
                     .find(json)!!
                     .groupValues[1]
                     .replace("\\n", "\n")
