@@ -87,11 +87,7 @@ Separate existing issue: `key-hive/src/index.ts` requires a `nostrPubkey` field,
 ## 9. Phase 6: Documentation
 
 - Update `ssh-key-seed-derivation.md`, `product-status.md`, `security-model.md`, `key-hive-provider.md`, `brave-sync-backup-protocol.md`, the affected `docs/features/` pages, `docs/stakeholder/` (including `flowcharts.md` for QR login), and the golden-vector README.
-- Correct the proposal:
-  - `ssh-mldsa87-p384` shipped in OpenSSH 10.7 on 2026-12-28. The proposal says it is unreleased.
-  - The Bouncy Castle check now covers the whole key, and the seed needs the generator workaround.
-  - Add the server limits from Phase 0 and GitLab's support.
-  - Mark it as implemented when this ships.
+- Done: the design document reflects OpenSSH 10.7, GitLab support, the server limits, and what is implemented. Update its status line when this ships.
 
 ## 10. Phase 7: Release check
 
