@@ -45,7 +45,7 @@ object SshKeyCodec {
      * Lowest work factor Vault accepts anywhere: generation, the Settings menu, and parsing.
      *
      * Each bcrypt_pbkdf round costs a full Blowfish key schedule — roughly 8 ms of deliberate work
-     * on a desktop CPU — so 128 rounds is about a second, and anything below it would leave a
+     * on a desktop CPU — so 256 rounds is about two seconds, and anything below it would leave a
      * container that leaves the device (Notes export, clipboard, sibling-app KeyHive reads) cheap
      * to attack offline.
      *
@@ -54,7 +54,7 @@ object SshKeyCodec {
      * keys: every container it can encounter was either generated inside this band or must be
      * rejected at intake, before it is stored, unlocked, or re-exported.
      */
-    const val MIN_BCRYPT_PBKDF_ROUNDS = 128
+    const val MIN_BCRYPT_PBKDF_ROUNDS = 256
 
     /**
      * Highest work factor accepted anywhere, for the same three paths.

@@ -83,7 +83,7 @@ class KeysListFormattingTest {
             .groupValues[1]
             .replace("\\n", "\n")
 
-        assertEquals("128", formatKdfRounds(encodedKey))
+        assertEquals("256", formatKdfRounds(encodedKey))
         assertEquals("Unavailable", formatKdfRounds(null))
         assertEquals("Unavailable", formatKdfRounds("invalid"))
     }
