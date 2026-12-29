@@ -1,6 +1,6 @@
-# Proposed use of `ssh-mldsa44-ed25519` in ZenTen Vault
+# Use of `ssh-mldsa44-ed25519` in ZenTen Vault
 
-This document proposes replacing `ssh-ed25519` with the post-quantum hybrid SSH key type `ssh-mldsa44-ed25519` throughout Vault, for both the Vault Key and associated keys.
+This document explains the design for replacing `ssh-ed25519` with the post-quantum hybrid SSH key type `ssh-mldsa44-ed25519` throughout Vault, for both the Vault Key and associated keys.
 
 > **Status: partly implemented.** The key codec now generates and accepts `ssh-mldsa44-ed25519` only; see [SSH key generation and recovery-seed derivation](ssh-key-seed-derivation.md). Multi-part QR transfer and the UI changes are implemented. Server limits and the release checks are still open, so this must not be released yet. See the [implementation plan](../../plans/ssh-mldsa44-ed25519-plan.md). "Today" below means before the switch. A cryptographic review is required before release.
 
@@ -16,7 +16,7 @@ Vault switches completely, in one release:
 
 There is no key-type choice in the app and no Ed25519 fallback. One key type means one parser, one derivation, and one set of tests.
 
-The main cost is compatibility: associated keys will work only with servers and services that accept the hybrid, which means OpenSSH 10.6 or later. See [Risks](#risks).
+The main cost is compatibility: associated keys will work only with servers and services that accept the hybrid, which means OpenSSH 10.6 or later, or a hosted service such as GitLab that supports it. See [Risks](#risks).
 
 ## What changes in the key
 
@@ -46,9 +46,21 @@ flowchart TD
 
 - **Creation.** The user flow stays the same, and every new key is a hybrid. The New Key screen does not mention the server version it needs.
 - **Storage.** The `Key` model does not need a new field. The key type is already in the container's unencrypted header.
-- **Backup and recovery.** The record formats stay the same because they carry the container as text. The records are published under the Vault Key's new Nostr identity.
-- **Display and export.** Key Details must show the new type, public-key line, and fingerprint. The public-key line grows to about 1,850 characters.
+- **Backup and recovery.** The record formats stay the same because they carry the container as text, but the records are larger and need [higher server limits](#backup-server-limits). The records are published under the Vault Key's new Nostr identity.
+- **Display and export.** Key Details shows the new type, public-key line, and fingerprint. The public-key line grows to about 1,850 characters, so it is shortened on screen; copying gives the full line.
 - **KeyHive.** Sibling apps receive the encrypted container, so they must support the hybrid before this release ships.
+
+### Backup server limits
+
+Hybrid records are too large for the limits the default servers used before the switch. Setup needs one relay and one Brave Sync server to accept the Vault Key, so these must be raised **before release**:
+
+| Server | Setting | Before | Needed | Largest record |
+| --- | --- | ---: | ---: | ---: |
+| kbckp1 | `max_event_size`, kinds 37801 and 37802 | 4,096 | 8,192 | 6,329 |
+| kbckp2 | `max_size`, kinds 37801 and 37802 | 4 KB | 8 KB | 6,329 |
+| litesync1, litesync2 | `LITESYNC_MAX_PASSWORD_SIZE` | 8,192 | 16,384 | 12,229 |
+
+Sizes are in bytes, measured by `BackupRecordSizeTest` with the longest possible key name.
 
 ## Vault Key
 
@@ -66,7 +78,7 @@ Ed25519 seed
 
 These derivations use the secret seed, not the public key. A quantum attacker could recover the Ed25519 signing scalar from the public key, but that scalar is a hash output of the seed, so the seed itself stays hidden.
 
-### Proposed derivation
+### Derivation with the hybrid key
 
 The hybrid key's Ed25519 seed is the root. The derivation is the same as today:
 
@@ -90,7 +102,7 @@ The ML-DSA-44 seed is used only for the SSH key itself. It plays no part in the 
 
 ### Switching over
 
-Vault's documentation describes the app as pre-release with no older keys to support. The proposal relies on that: make the switch **before the first public release**, and no migration code is needed.
+Vault's documentation describes the app as pre-release with no older keys to support. The design relies on that: the switch must ship **before the first public release**, so there is no migration code. It was confirmed on 2026-12-29 that there are no v0.0.2 vaults to keep.
 
 - Development and test vaults are reset and set up again with a new Vault Key.
 - An existing Ed25519 Vault Key cannot be upgraded in place, because the IETF draft forbids reusing a component key. Every hybrid key starts from fresh seeds.
@@ -98,23 +110,23 @@ Vault's documentation describes the app as pre-release with no older keys to sup
 
 If Vault is released publicly before the switch, users will hold Ed25519 keys, recovery words, and backups that the new version cannot open. The release would then need a migration: create a new Vault Key, have the user save new recovery words, republish and verify every backup, and replace each associated key on its servers.
 
-## Code that would change
+## Code changes
 
 | Area | Change |
 | --- | --- |
-| `crypto/SshKeyCodec.kt` | Generate and parse hybrid keys instead of Ed25519. Replace the 32-byte public-key checks. Keep `ParsedKey.seed` as the Ed25519 seed and add the ML-DSA seed as a separate field. Re-derive **both** public keys from their seeds to keep the existing seed/public-key check. |
+| `crypto/SshKeyCodec.kt` | Generate and parse hybrid keys instead of Ed25519. Replace the 32-byte public-key checks. Keep `ParsedKey.seed` as the Ed25519 seed. The ML-DSA seed is checked but not exposed, because nothing outside the codec needs it. Re-derive **both** public keys from their seeds to keep the existing seed/public-key check. |
 | `crypto/Seedify.kt`, `crypto/NostrKeyDerivation.kt` | No change. They receive the 32-byte Ed25519 seed, as today. |
 | `domain/` backup and recovery services | No derivation change, provided `ParsedKey.seed` continues to mean the Ed25519 seed. |
-| `ui/onboarding/`, `ui/keys/` | Update import validation, error messages, and key details for the new type. |
+| `ui/onboarding/`, `ui/keys/` | Update error messages and key details for the new type. The UI does not mention old `ssh-ed25519` keys. |
 | `ui/keys/KeyQrCodeDialog.kt`, `ui/onboarding/QrScanner.kt` | Support a key split across several QR codes. |
 
-**QR codes.** Vault uses error-correction level M, which holds at most 2,331 bytes per code. A hybrid key needs at least two codes, so today's single-code transfer would not work.
+**QR codes.** Vault uses error-correction level M, which holds at most 2,331 bytes per code. A key export is about 4 KB, so it is split into about seven codes of at most 600 bytes each, which are easier to scan than two dense ones. The scanner accepts them in any order. See [Sensitive key access](../features/sensitive-key-access.md).
 
-**Bouncy Castle.** The bundled version, 1.79, can rebuild an ML-DSA-44 key from its 32-byte seed. In a quick check, the resulting public key had the expected length and its first 12 bytes matched the draft's example key.
+**Bouncy Castle.** The bundled version, 1.79, can rebuild an ML-DSA-44 key from its 32-byte seed, but only through its key generator, because its private-key constructor does not accept a seed. The rebuilt key matches the draft's full example public key. OpenSSH 10.7 also accepts a key generated by Vault and derives the same public key from it.
 
 **Signing.** Vault does not sign with SSH keys, so it does not need to implement hybrid signatures.
 
-**Tests.** Add the draft's example key, a container generated by OpenSSH 10.6, mismatched seed/public-key cases, rejection of `ssh-ed25519` containers, and a fixed vector proving that the Ed25519 half is used as the root. The existing seed-to-mnemonic vectors stay valid; replace the Ed25519 container fixtures.
+**Tests.** Add the draft's example key, a container generated by OpenSSH 10.7, mismatched seed/public-key cases, rejection of `ssh-ed25519` containers, and a fixed vector proving that the Ed25519 half is used as the root. The existing seed-to-mnemonic vectors stay valid; replace the Ed25519 container fixtures.
 
 ## What stays classical
 
@@ -130,19 +142,20 @@ Vault cannot change these on its own, because external protocols define them:
 
 ## Risks
 
-- **Limited server support.** Associated keys will not work with servers older than OpenSSH 10.6, or with hosted services that do not accept the hybrid. GitHub reportedly does not accept it yet. Users would need a key created outside Vault for those.
+- **Limited server support.** Associated keys will not work with servers older than OpenSSH 10.6, or with hosted services that do not accept the hybrid. GitLab has accepted it since version 19.7. GitHub support was not confirmed as of 2026-12-29. Users need a key created outside Vault for services that do not accept it.
 - **Draft specification.** The key format could change before it becomes an RFC. With no fallback type, a change would affect every key in the vault.
 - **Fresh seeds only.** Never build a hybrid from an existing Ed25519 key.
 
-## Suggested order
+## Remaining work
 
-Steps 1 to 4 ship together, because a partial switch would leave the app with keys it cannot recover or transfer.
+The key codec, tests, QR transfer, and UI changes are implemented. Before release:
 
-1. Replace Ed25519 with the hybrid in `SshKeyCodec`, with test vectors.
-2. Confirm that recovery words and backup identities come from the Ed25519 half of the hybrid key.
-3. Add multi-part QR transfer.
-4. Update onboarding, recovery, key details, KeyHive consumers, and the documentation.
-5. Reset test vaults, then verify creation, backup, recovery, and SSH login against OpenSSH 10.6 on a clean install.
+1. Raise the [backup server limits](#backup-server-limits).
+2. Reset test vaults, then verify creation, backup, recovery, QR transfer between two phones, and SSH login against OpenSSH 10.6 or later on a clean install.
+3. Confirm that the apps that read keys through KeyHive support the hybrid.
+4. Complete a cryptographic review.
+
+The [implementation plan](../../plans/ssh-mldsa44-ed25519-plan.md) has the details.
 
 ## Feasibility of `ssh-mldsa87-p384` for ZenTen Vault
 
@@ -156,11 +169,11 @@ Yes. Bouncy Castle, which Vault already uses, has both ML-DSA-87 and P-384. The 
 
 | Issue | Effect on Vault |
 | --- | --- |
-| **Not in a stable release** | As of 2026-12-22 it is in OpenSSH's development version, not 10.6, so users would have almost no servers to use it with. |
+| **Very new** | It first shipped in OpenSSH 10.7 on 2026-12-28 and is not in 10.6, so few servers accept it yet. |
 | **Weaker fit as a derivation root** | Vault's Brave Sync and Nostr keys come from the private seed. A quantum attacker could recover the P-384 private key directly from its public key, so only the ML-DSA seed would still be secret. With Ed25519, the seed stays hidden behind a hash. |
 | **More complex private key** | It combines a 32-byte seed with a variable-length P-384 number, instead of two 32-byte seeds. |
 | **Riskier signing** | A bad or repeated ECDSA nonce can leak the P-384 private key. Ed25519 avoids this by design. |
-| **Larger size** | The encrypted container is about 7,500 Base64 characters, or four QR codes at Vault's current error-correction level, versus about 3,900 characters and two codes for `ssh-mldsa44-ed25519`. Both sizes are calculated from the format. |
+| **Larger size** | The encrypted container is about 7,500 Base64 characters, versus about 3,900 for `ssh-mldsa44-ed25519`, so it would need roughly twice as many QR codes and higher server limits. The larger size is calculated from the format. |
 
 ### Would it make Vault safer?
 
@@ -170,4 +183,5 @@ Not noticeably. It has a higher security margin (NIST category 5 instead of 2), 
 
 - [Post-Quantum Composite Signatures in SSH (IETF draft)](https://datatracker.ietf.org/doc/draft-ietf-sshm-composite-sigs/)
 - [OpenSSH release notes](https://www.openssh.org/releasenotes.html)
+- [GitLab: post-quantum SSH keys](https://about.gitlab.com/blog/gitlabcom-now-supports-post-quantum-ssh/)
 - [FIPS 204: ML-DSA](https://doi.org/10.6028/nist.fips.204)
