@@ -19,7 +19,7 @@ The default source list and consolidation behavior are documented in [Backup sta
 
 ### Associated-key creation
 
-1. `KeyService` generates a passphrase-protected Ed25519 OpenSSH key and allocates its `createdAt` identifier.
+1. `KeyService` generates a passphrase-protected `ssh-mldsa44-ed25519` OpenSSH key and allocates its `createdAt` identifier.
 2. `SetupService.addKey` persists the key locally before any remote operation.
 3. WorkManager schedules source-by-source backup.
 4. Failed writes remain pending by key ID and source ID; the local key remains usable.
@@ -75,7 +75,7 @@ The sync code is derived from the parsed Vault Key seed by `Seedify.toBraveSyncC
 | Vault Key | `https://vaultkey.zenten/` | `vaultkey` | normalized Vault Key private key | none |
 | Associated | `https://<createdAt>.zenten/` | decimal `createdAt` | normalized encrypted associated private key | `label:<key name>`, when the key has a name |
 
-The Vault Key record must keep an empty note; the associated-key note is the mirror of the Nostr `label` tag and is how a restored key keeps its name. The note is `label:<key name>` with no space directly after the colon, though the key name itself may contain spaces. Writing an associated key with no name (or a blank one) stores no note, and a record with more than one note is not treated as a Vault backup. Before writing, the service parses the key as Ed25519 OpenSSH. An existing record with the same key and the same decoded key label is success; one that differs in either is a conflict that fails and is not overwritten.
+The Vault Key record must keep an empty note; the associated-key note is the mirror of the Nostr `label` tag and is how a restored key keeps its name. The note is `label:<key name>` with no space directly after the colon, though the key name itself may contain spaces. Writing an associated key with no name (or a blank one) stores no note, and a record with more than one note is not treated as a Vault backup. Before writing, the service parses the key as `ssh-mldsa44-ed25519` OpenSSH. An existing record with the same key and the same decoded key label is success; one that differs in either is a conflict that fails and is not overwritten.
 
 For the protocol-level walkthrough (Nigori encryption, credential derivation, transport, and session lifecycle), see [Brave Sync and litesync backup protocol](../technical/brave-sync-backup-protocol.md).
 

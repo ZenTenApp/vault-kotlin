@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -20,19 +21,81 @@ class SshKeyCodecTest {
 
     @Test
     fun extracts_ed25519_seed_fingerprint_and_mnemonic_from_encrypted_golden_key() {
-        val vector = vector("unencrypted-ed25519")
-        val pem = root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val vector = vector(HYBRID)
+        val pem = pem("encryptedHybridPem")
         val passphrase = "phase1-test-passphrase".toCharArray()
         val parsed = SshKeyCodec.parse(pem, passphrase)
 
         assertTrue(parsed.encrypted)
+        assertEquals("1766900000000000", parsed.comment)
         assertEquals(value(vector, "seedHex"), parsed.seed.hex())
-        assertEquals(value(vector, "ed25519PubkeyHex"), parsed.publicKey.hex())
+        assertEquals(value(vector, "sshPublicKeyLine"), SshKeyCodec.publicKeyLine(parsed.publicKey, ""))
         assertEquals(value(vector, "sshFingerprint"), SshKeyCodec.fingerprint(parsed.publicKey))
-        assertEquals(value(vector, "sshFingerprint"), SshKeyCodec.fingerprintFromEncryptedPrivateKey(pem))
         assertArrayEquals(parsed.publicKey, SshKeyCodec.publicKeyFromEncryptedPrivateKey(pem))
         assertEquals(value(vector, "mnemonic24"), Seedify.toMnemonic(parsed.seed))
         assertEquals(value(vector, "mnemonic24"), Seedify.fromSshKey(pem, passphrase))
+        val nostr = NostrKeyDerivation.fromKeySeed(parsed.seed)
+        assertEquals(vector["nostrNip06"]!!.jsonObject["npub"]!!.jsonPrimitive.content, nostr.npub)
+    }
+
+    @Test
+    fun recovery_root_is_the_ed25519_half_and_never_the_mldsa_half() {
+        // Both halves are 32 bytes, so taking the wrong one fails no size check anywhere: it would
+        // only show up as recovery words that cannot find any backup.
+        val vector = vector(HYBRID)
+        val seed = SshKeyCodec.parse(pem("encryptedHybridPem"), "phase1-test-passphrase".toCharArray()).seed
+
+        assertNotEquals(value(vector, "mldsaSeedHex"), seed.hex())
+        assertNotEquals(value(vector, "wrongHalfMnemonic24"), Seedify.toMnemonic(seed))
+    }
+
+    @Test
+    fun derives_the_public_key_published_in_the_ietf_draft() {
+        val draft = root()["draftHybridKey"]!!.jsonObject
+        val publicKey = SshKeyCodec.publicKeyOf(
+            value(draft, "mldsaSeedHex").unhex(),
+            value(draft, "ed25519SeedHex").unhex(),
+        )
+
+        // The draft publishes the hash as hex; an OpenSSH fingerprint is the same hash in Base64.
+        val expected = Base64.getEncoder().withoutPadding().encodeToString(value(draft, "publicKeySha256Hex").unhex())
+        assertEquals("SHA256:$expected", SshKeyCodec.fingerprint(publicKey))
+    }
+
+    @Test
+    fun rejects_other_ssh_key_types_with_a_typed_error() {
+        val ed25519 = pem("encryptedEd25519Pem")
+
+        val error = assertThrows(SshKeyCodec.UnsupportedKeyTypeException::class.java) {
+            SshKeyCodec.validateAndNormalizeEncryptedPrivateKey(ed25519)
+        }
+        assertEquals("ssh-ed25519", error.declaredType)
+        assertThrows(SshKeyCodec.UnsupportedKeyTypeException::class.java) {
+            SshKeyCodec.parse(ed25519, "phase1-test-passphrase".toCharArray())
+        }
+        assertThrows(SshKeyCodec.UnsupportedKeyTypeException::class.java) {
+            SshKeyCodec.publicKeyFromEncryptedPrivateKey(ed25519)
+        }
+
+        // The outer header is unencrypted, so a type rewritten only inside must be caught as well.
+        val innerType = patchPrivateCiphertextByte(goldenContainer(), INNER_TYPE_PLAINTEXT_OFFSET, 0x01)
+        assertThrows(SshKeyCodec.UnsupportedKeyTypeException::class.java) {
+            SshKeyCodec.parse(innerType, "phase1-test-passphrase".toCharArray())
+        }
+    }
+
+    @Test
+    fun generated_keys_use_fresh_independent_seeds() {
+        val passphrase = "vaultKey-passphrase".toCharArray()
+        val keys = List(2) { SshKeyCodec.parse(SshKeyCodec.generateEncrypted(1L, passphrase).privateKeyPem, passphrase) }
+
+        assertFalse(keys[0].seed.contentEquals(keys[1].seed))
+        // The ML-DSA half must differ too, not only the Ed25519 tail.
+        assertFalse(keys[0].publicKey.copyOf(1312).contentEquals(keys[1].publicKey.copyOf(1312)))
+        // Same seed for both algorithms would tie the halves together.
+        keys.forEach { key ->
+            assertFalse(SshKeyCodec.publicKeyOf(key.seed, key.seed).contentEquals(key.publicKey))
+        }
     }
 
     @Test
@@ -46,30 +109,30 @@ class SshKeyCodecTest {
 
     @Test
     fun derives_public_key_and_fingerprint_from_encrypted_key_without_passphrase() {
-        val vector = vector("unencrypted-ed25519")
-        val pem = root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val vector = vector(HYBRID)
+        val pem = pem("encryptedHybridPem")
 
         val publicKey = SshKeyCodec.publicKeyFromEncryptedPrivateKey(pem)
-        assertEquals(value(vector, "ed25519PubkeyHex"), publicKey.hex())
+        assertEquals(1344, publicKey.size)
+        assertEquals(value(vector, "sshPublicKeyLine"), SshKeyCodec.publicKeyLine(publicKey, ""))
         assertEquals(value(vector, "sshFingerprint"), SshKeyCodec.fingerprintFromEncryptedPrivateKey(pem))
-        assertTrue(SshKeyCodec.publicKeyLine(publicKey, "a comment").startsWith("ssh-ed25519 "))
+        assertTrue(SshKeyCodec.publicKeyLine(publicKey, "a comment").startsWith("ssh-mldsa44-ed25519 "))
         // A blank comment leaves a valid two-field line with no trailing space.
-        assertTrue(SshKeyCodec.publicKeyLine(publicKey, "").matches(Regex("ssh-ed25519 \\S+")))
+        assertTrue(SshKeyCodec.publicKeyLine(publicKey, "").matches(Regex("ssh-mldsa44-ed25519 \\S+")))
 
         assertThrows(IllegalArgumentException::class.java) {
             SshKeyCodec.publicKeyFromEncryptedPrivateKey("not an SSH key")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            SshKeyCodec.fingerprintFromEncryptedPrivateKey(value(vector, "sshKeyPem"))
+            SshKeyCodec.fingerprintFromEncryptedPrivateKey(pem("unencryptedHybridPem"))
         }
     }
 
     @Test
     fun generates_brave_sync_code_from_vault_key_backup_associated_key_and_daily_word() {
-        val seed = SshKeyCodec.parse(
-            root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content,
-            "phase1-test-passphrase".toCharArray(),
-        ).seed
+        // The derivation depends only on the 32-byte Ed25519 seed, so this vector predates the hybrid
+        // key type and must keep passing unchanged.
+        val seed = value(vector("unencrypted-ed25519"), "seedHex").unhex()
 
         val code = Seedify.toBraveSyncCode(seed, Instant.parse("2026-01-01T00:00:00Z"))
         assertEquals(
@@ -90,7 +153,7 @@ class SshKeyCodecTest {
 
     @Test
     fun normalizes_pem_raw_base64_and_json_key_input_to_single_line_base64() {
-        val pem = root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val pem = pem("encryptedHybridPem")
         val canonical = SshKeyCodec.normalizeToSingleLineBase64(pem)
         assertFalse(canonical.contains('\n'))
         assertEquals(canonical, SshKeyCodec.normalizeToSingleLineBase64(canonical))
@@ -100,7 +163,7 @@ class SshKeyCodecTest {
 
     @Test
     fun validates_supported_encrypted_key_formats_without_a_passphrase() {
-        val pem = root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val pem = pem("encryptedHybridPem")
         val canonical = SshKeyCodec.normalizeToSingleLineBase64(pem)
 
         assertEquals(canonical, SshKeyCodec.validateAndNormalizeEncryptedPrivateKey(pem))
@@ -110,7 +173,7 @@ class SshKeyCodecTest {
 
     @Test
     fun ignores_public_metadata_appended_to_a_pem_export() {
-        val pem = root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val pem = pem("encryptedHybridPem")
         val canonical = SshKeyCodec.normalizeToSingleLineBase64(pem)
         val selfDescribing = "-----BEGIN OPENSSH PRIVATE KEY-----\n$canonical\n" +
             "-----END OPENSSH PRIVATE KEY-----\nunixTimestamp:1700000000000000\nlabel:VaultKey\ncreatedAt:Wednesday, Nov 15, 2023 2:06 AM"
@@ -121,7 +184,7 @@ class SshKeyCodecTest {
 
     @Test
     fun reads_bcrypt_kdf_rounds_without_a_passphrase() {
-        val pem = root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val pem = pem("encryptedHybridPem")
 
         assertEquals(SshKeyCodec.MIN_BCRYPT_PBKDF_ROUNDS, SshKeyCodec.bcryptKdfRounds(pem))
     }
@@ -132,13 +195,13 @@ class SshKeyCodecTest {
             SshKeyCodec.validateAndNormalizeEncryptedPrivateKey("not an SSH key")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            SshKeyCodec.validateAndNormalizeEncryptedPrivateKey(value(vector("unencrypted-ed25519"), "sshKeyPem"))
+            SshKeyCodec.validateAndNormalizeEncryptedPrivateKey(pem("unencryptedHybridPem"))
         }
     }
 
     @Test
     fun formats_canonical_key_as_open_ssh_pem_for_export() {
-        val pem = root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val pem = pem("encryptedHybridPem")
 
         assertEquals(
             SshKeyCodec.normalizeToSingleLineBase64(pem),
@@ -148,13 +211,12 @@ class SshKeyCodecTest {
 
     @Test
     fun decrypts_bcrypt_aes_ctr_key_and_rejects_wrong_passphrase() {
-        val root = root()
-        val pem = root["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        val pem = pem("encryptedHybridPem")
         // Fixture generated by OpenSSH with aes256-ctr, bcrypt_pbkdf, and the 128-round floor.
         val parsed = SshKeyCodec.parse(pem, "phase1-test-passphrase".toCharArray())
 
         assertTrue(parsed.encrypted)
-        assertEquals("076be8733da9c93bf11fec6d37a4b2ee6f628d621faccea798ff57bb0038ddcb", parsed.seed.hex())
+        assertEquals(value(vector(HYBRID), "seedHex"), parsed.seed.hex())
         assertThrows(IllegalArgumentException::class.java) { SshKeyCodec.parse(pem, "wrong".toCharArray()) }
         assertThrows(IllegalArgumentException::class.java) { SshKeyCodec.parse(pem, CharArray(0)) }
     }
@@ -162,7 +224,7 @@ class SshKeyCodecTest {
     @Test
     fun rejects_unencrypted_keys_and_generates_passphrase_encrypted_associated_keys() {
         assertThrows(IllegalArgumentException::class.java) {
-            SshKeyCodec.parse(value(vector("unencrypted-ed25519"), "sshKeyPem"), "any-passphrase".toCharArray())
+            SshKeyCodec.parse(pem("unencryptedHybridPem"), "any-passphrase".toCharArray())
         }
 
         val createdAt = 1_700_000_000_123_456L
@@ -302,17 +364,40 @@ class SshKeyCodecTest {
     }
 
     @Test
-    fun rejects_an_openssh_key_whose_seed_does_not_match_its_public_key() {
+    fun rejects_an_openssh_key_whose_seeds_do_not_match_its_public_key() {
         // Corrupting one seed byte leaves every structural check intact: the check integers, the
         // two public-key copies, the private-field layout and the padding all still agree. Only
-        // re-deriving the public key from the seed detects that the SSH identity (public key) and
-        // the recovery identity (seed -> mnemonic) have diverged.
-        val container = goldenContainer()
-        val corrupted = patchPrivateCiphertextByte(container, SEED_PLAINTEXT_OFFSET, 0x01)
+        // re-deriving the public key from the seeds detects that the SSH identity (public key) and
+        // the recovery identity (seed -> mnemonic) have diverged. Each half is checked on its own,
+        // because verifying only one would accept a key that fails at login or at recovery.
+        listOf(MLDSA_SEED_PLAINTEXT_OFFSET, ED25519_SEED_PLAINTEXT_OFFSET).forEach { offset ->
+            val corrupted = patchPrivateCiphertextByte(goldenContainer(), offset, 0x01)
 
-        assertThrows(IllegalArgumentException::class.java) {
-            SshKeyCodec.parse(corrupted, "phase1-test-passphrase".toCharArray())
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                SshKeyCodec.parse(corrupted, "phase1-test-passphrase".toCharArray())
+            }
+            assertEquals("OpenSSH private key does not match its public key", error.message)
         }
+    }
+
+    @Test
+    fun rejects_swapped_seed_halves() {
+        val vector = vector(HYBRID)
+        val mldsa = value(vector, "mldsaSeedHex").unhex()
+        val ed25519 = value(vector, "seedHex").unhex()
+        // XOR both halves with (ML-DSA seed xor Ed25519 seed), which exchanges them in place.
+        var container = goldenContainer()
+        repeat(32) { i ->
+            val difference = mldsa[i].toInt() xor ed25519[i].toInt()
+            listOf(MLDSA_SEED_PLAINTEXT_OFFSET, ED25519_SEED_PLAINTEXT_OFFSET).forEach { offset ->
+                container = Base64.getDecoder().decode(patchPrivateCiphertextByte(container, offset + i, difference))
+            }
+        }
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            SshKeyCodec.parse(Base64.getEncoder().encodeToString(container), "phase1-test-passphrase".toCharArray())
+        }
+        assertEquals("OpenSSH private key does not match its public key", error.message)
     }
 
     @Test
@@ -347,7 +432,7 @@ class SshKeyCodecTest {
     // --- helpers for building hostile variants of the golden key -----------------------------
 
     private fun goldenContainer() =
-        Base64.getDecoder().decode(SshKeyCodec.normalizeToSingleLineBase64(root()["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content))
+        Base64.getDecoder().decode(SshKeyCodec.normalizeToSingleLineBase64(pem("encryptedHybridPem")))
 
     /**
      * Returns a copy of this container that declares a different bcrypt work factor.
@@ -401,20 +486,27 @@ class SshKeyCodecTest {
         return optionsStart + 4 + readUInt(container, optionsStart) // skip the salt string
     }
 
+    private fun pem(name: String) = value(root()["keys"]!!.jsonObject, name)
     private fun root() = json.parseToJsonElement(load("/golden/crypto-vectors.json")).jsonObject
     private fun vector(label: String) = root()["vectors"]!!.jsonArray.map { it.jsonObject }.first { value(it, "label") == label }
     private fun value(object_: kotlinx.serialization.json.JsonObject, name: String) = object_[name]!!.jsonPrimitive.content
     private fun load(path: String) = requireNotNull(javaClass.getResourceAsStream(path)).bufferedReader().use { it.readText() }
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+    private fun String.unhex() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private companion object {
+        const val HYBRID = "ssh-mldsa44-ed25519"
+
+        /** First byte of the key type inside the decrypted blob: after two check integers and a length. */
+        const val INNER_TYPE_PLAINTEXT_OFFSET = 4 + 4 + 4
+
         /**
-         * Offset of the 32-byte seed inside the decrypted private blob. The blob is laid out as
+         * Offsets of the two 32-byte seeds inside the decrypted private blob. The blob is laid out as
          * [check1][check2][algorithm string][public key string][private field string][comment][padding],
-         * so the seed starts right after the private field's 4-byte length prefix:
-         * 4+4 check integers, 4+11 algorithm, 4+32 public key, 4 length prefix = 63.
+         * and the private field is the ML-DSA seed followed by the Ed25519 seed.
          */
-        const val SEED_PLAINTEXT_OFFSET = 4 + 4 + (4 + 11) + (4 + 32) + 4
+        const val MLDSA_SEED_PLAINTEXT_OFFSET = 4 + 4 + (4 + 19) + (4 + 1344) + 4
+        const val ED25519_SEED_PLAINTEXT_OFFSET = MLDSA_SEED_PLAINTEXT_OFFSET + 32
 
         /** The second of the two duplicated check integers must equal the first. */
         const val CHECK_INTEGER_2_OFFSET = 4

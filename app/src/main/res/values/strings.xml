@@ -26,7 +26,15 @@
     <string name="ssh_setup_step_progress">STEP %1$d OF %2$d</string>
     <string name="ssh_setup_paste_body">Copy your VaultKey, then paste it from your clipboard.</string>
     <string name="ssh_setup_paste_action">Paste VaultKey</string>
-    <string name="qr_scan_body">On your other device, open your VaultKey, choose Show VaultKey as QR Code, then point this camera at it.</string>
+    <string name="qr_scan_body">On your other device, open your VaultKey, choose Show VaultKey as QR Code, then hold this camera on it until every code is scanned.</string>
+    <string name="qr_scan_progress">Scanned %1$d of %2$d codes</string>
+    <string name="qr_scan_corrupt_error">The scanned codes do not match each other. Keep the camera on the codes to scan them again.</string>
+    <string name="key_qr_part_counter">Code %1$d of %2$d</string>
+    <string name="key_qr_pause_action">Pause</string>
+    <string name="key_qr_resume_action">Resume</string>
+    <string name="key_qr_next_action">Next</string>
+    <string name="key_qr_too_large_error">This key is too large to show as QR codes.</string>
+    <string name="key_qr_warning">Anyone who scans all of these codes gets the passphrase-encrypted key. The passphrase is still required to use it.</string>
     <string name="qr_scan_permission_rationale">Vault needs the camera to scan your VaultKey QR code. Images are analysed on this device and never saved or sent.</string>
     <string name="qr_scan_permission_denied">Camera access is off, so the QR code cannot be scanned. Allow camera access in Settings, or go back and paste your VaultKey instead.</string>
     <string name="qr_scan_camera_unavailable">The camera could not be opened. Close other apps that may be using it and try again, or go back and use Login with VaultKey to paste your key instead.</string>
@@ -46,7 +54,7 @@
     <string name="ssh_setup_clipboard_clear_error">Vault could not clear the clipboard. Clear it manually, then try again.</string>
     <string name="ssh_setup_clipboard_empty_error">The clipboard does not contain a private key. Copy the key and try again.</string>
     <string name="ssh_setup_clipboard_associated_key_error">This looks like an associated key, not your VaultKey. Copy the note you saved as VaultKey and try again.</string>
-    <string name="ssh_setup_clipboard_invalid_error">The clipboard does not contain a supported encrypted Ed25519 OpenSSH private key.</string>
+    <string name="ssh_setup_clipboard_invalid_error">The clipboard does not contain a supported encrypted ssh-mldsa44-ed25519 OpenSSH private key.</string>
     <!--
         A structurally valid container whose declared bcrypt work factor falls outside the
         accepted band. The count is public header metadata, so naming it does not leak the key;
@@ -256,7 +264,7 @@
     <string name="create_vault_key_confirm_backup_read_error">Vault could not read the clipboard. Copy the VaultKey and try again.</string>
     <string name="create_vault_key_confirm_backup_clear_error">Vault could not clear the clipboard. Clear it manually, then try again.</string>
     <string name="create_vault_key_confirm_backup_empty_error">The clipboard does not contain a private key. Copy the VaultKey and try again.</string>
-    <string name="create_vault_key_confirm_backup_invalid_error">The clipboard does not contain a supported encrypted Ed25519 OpenSSH private key.</string>
+    <string name="create_vault_key_confirm_backup_invalid_error">The clipboard does not contain a supported encrypted ssh-mldsa44-ed25519 OpenSSH private key.</string>
     <!-- Same out-of-band work-factor explanation as the import step; see ssh_setup_clipboard_kdf_rounds_error. -->
     <string name="create_vault_key_confirm_backup_kdf_rounds_error">That key uses %1$d bcrypt KDF rounds. Vault only accepts keys with %2$d to %3$d rounds, so this key cannot be imported.</string>
     <string name="create_vault_key_confirm_backup_mismatch_error">This VaultKey does not match the backup you just exported.</string>
@@ -277,7 +285,7 @@
     <string name="local_key_confirm_backup_read_error">Vault could not read the clipboard. Copy the saved key and try again.</string>
     <string name="local_key_confirm_backup_clear_error">Vault could not clear the clipboard. Clear it manually, then try again.</string>
     <string name="local_key_confirm_backup_empty_error">The clipboard does not contain the saved key. Copy it and try again.</string>
-    <string name="local_key_confirm_backup_invalid_error">The clipboard does not contain a supported encrypted Ed25519 OpenSSH private key.</string>
+    <string name="local_key_confirm_backup_invalid_error">The clipboard does not contain a supported encrypted ssh-mldsa44-ed25519 OpenSSH private key.</string>
     <string name="local_key_confirm_backup_mismatch_error">That key does not match this entry. Paste the key you saved during this step.</string>
     <string name="local_key_confirm_backup_unavailable_error">Vault cannot verify the saved key right now. Try again.</string>
 

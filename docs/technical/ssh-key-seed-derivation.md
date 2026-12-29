@@ -2,8 +2,10 @@
 
 This document describes the current implementation for two distinct flows:
 
-1. importing a **Vault Key** OpenSSH Ed25519 private key and deriving its 24-word recovery mnemonic; and
-2. generating a fresh OpenSSH Ed25519 key for an **associated key**.
+1. importing a **Vault Key** OpenSSH `ssh-mldsa44-ed25519` private key and deriving its 24-word recovery mnemonic; and
+2. generating a fresh OpenSSH `ssh-mldsa44-ed25519` key for an **associated key**.
+
+`ssh-mldsa44-ed25519` is the only key type Vault generates or accepts. It is a post-quantum hybrid of two independent key pairs, ML-DSA-44 and Ed25519, defined by the IETF draft `draft-ietf-sshm-composite-sigs` and supported by OpenSSH 10.6 and later. Throughout this document, **the seed** means the 32-byte Ed25519 seed inside the hybrid key. The ML-DSA seed is used only for the SSH key itself.
 
 Both flows derive a mnemonic from the SSH seed when they need the key's Nostr identity. Neither the mnemonic nor any key derived from it is persisted: `NostrKeyDerivation.fromKeySeed` and `fromVaultKeyBackupSeed` rebuild the identity on demand from the encrypted container plus the passphrase.
 
@@ -13,7 +15,7 @@ Both flows derive a mnemonic from the SSH seed when they need the key's Nostr id
 Pasted passphrase-protected OpenSSH private key + passphrase
   -> normalize input to canonical Base64
   -> parse (and, when necessary, decrypt) the OpenSSH-v1 container
-  -> extract the raw 32-byte Ed25519 private seed
+  -> extract the raw 32-byte Ed25519 seed (second half of the private field)
   -> use that seed unchanged as 256-bit BIP-39 entropy
   -> produce a valid 24-word BIP-39 mnemonic
   -> derive the NIP-06 Nostr recovery identity from the mnemonic
@@ -44,33 +46,36 @@ The bcrypt options provide a salt and round count. The parser derives 48 bytes w
 
 The encrypted private section must also be a whole number of 16-byte AES blocks; a truncated or spliced container is rejected rather than decrypted into shifted garbage.
 
-The decrypted private blob is checked for matching OpenSSH check integers, the `ssh-ed25519` algorithm identifier, matching inner and outer public keys, valid sequential OpenSSH padding, and the expected private-key layout:
+The decrypted private blob is checked for matching OpenSSH check integers, the `ssh-mldsa44-ed25519` algorithm identifier, matching inner and outer public keys, valid sequential OpenSSH padding, and the expected private-key layout:
 
 ```text
-64-byte private field = 32-byte Ed25519 seed || 32-byte Ed25519 public key
+1,344-byte public key  = 1,312-byte ML-DSA-44 public key || 32-byte Ed25519 public key
+64-byte private field = 32-byte ML-DSA-44 seed || 32-byte Ed25519 seed
 ```
 
-The seed is therefore extracted directly from the first half of that field:
+The seed is therefore extracted directly from the **second** half of that field:
 
 ```kotlin
-privateAndPublic.copyOfRange(0, 32)
+seeds.copyOfRange(32, 64)
 ```
 
-It is not calculated by hashing the SSH key or by deriving it from the public key.
+An `ssh-ed25519` private field is also 64 bytes but holds `seed || public key`, so the parser decides by key type name and never by length. Any other type, including `ssh-ed25519`, is rejected with the typed `SshKeyCodec.UnsupportedKeyTypeException` while only metadata has been read.
+
+The seed is not calculated by hashing the SSH key or by deriving it from the public key.
 
 ### Seed/public-key binding
 
 All of the checks above are structural: they confirm the container is well formed and internally consistent, but none of them proves the seed and the public key describe the *same* key. The seed and the public key are two views of one identity, and this app exposes them as such — the SSH public key shown and exported to the user comes from the container's public-key field, while the recovery words come from the seed (`Seedify.toMnemonic(seed)` → NIP-06 Nostr key → `vkbckp` backup address). AES-CTR provides no authentication over the container, so a corrupt or crafted blob could otherwise pass a "valid key, correct passphrase" check while those two identities diverge, yielding an exported key no server accepts or a recovery under an identity the user never had.
 
-After extracting the seed, the parser therefore re-derives its Ed25519 public key and requires it to equal every stored public-key copy before reporting success:
+After extracting both seeds, the parser therefore re-derives both public keys and requires the combined 1,344 bytes to equal every stored public-key copy before reporting success:
 
 ```kotlin
-require(publicKeyOf(seed).contentEquals(public)) {
+require(publicKeyOf(mldsaSeed, ed25519Seed).contentEquals(public)) {
     "OpenSSH private key does not match its public key"
 }
 ```
 
-Generation uses the same construction in reverse — `Ed25519PrivateKeyParameters(random)` yields both the seed and its public key — so a generated key always satisfies this invariant.
+Generation calls the same `publicKeyOf` function, so a generated key always satisfies this invariant.
 
 ### Why the result is 24 words
 
@@ -95,7 +100,7 @@ The 32-byte seed supplies 256 bits of entropy. BIP-39 adds an 8-bit checksum, yi
 (256 entropy bits + 8 checksum bits) / 11 bits per word = 24 words
 ```
 
-No prefix, hash, or extra passphrase is applied before mnemonic encoding. The mnemonic is subsequently used as the input to NIP-06 Nostr derivation (default path `m/44'/1237'/0'/0/0`), which uses secp256k1. This Nostr identity is separate from the SSH Ed25519 key pair.
+No prefix, hash, or extra passphrase is applied before mnemonic encoding. The mnemonic is subsequently used as the input to NIP-06 Nostr derivation (default path `m/44'/1237'/0'/0/0`), which uses secp256k1. This Nostr identity is separate from the SSH key pair.
 
 ## Associated key: generating a new SSH key
 
@@ -115,15 +120,17 @@ internal fun newKeyCreatedAt(nowMillis: Long = System.currentTimeMillis()): Long
 
 The wall-clock milliseconds are shifted into the microsecond range and the sub-millisecond digits are filled with a random `1`–`999` rather than left as `000`, so two records created in the same millisecond are distinguishable and a stored ID does not reveal that it came from whole-millisecond arithmetic. The random tail is uniqueness jitter, not a security control: only 999 values exist per millisecond and the helper does not consult already-stored IDs. `KeyService` additionally wraps it in a compare-and-set counter so two concurrent associated-key creations cannot receive the same ID and an ID never regresses when the wall clock moves backwards. Vault Key creation, import, and recovery use the helper without that guard because the Vault Key is a single record stored under the fixed `vault_key` key.
 
-`SshKeyCodec.generateEncrypted` creates a new Ed25519 key with `SecureRandom` through Bouncy Castle:
+`SshKeyCodec.generateEncrypted` draws two independent seeds from `SecureRandom` and derives the public key through Bouncy Castle:
 
 ```kotlin
-val private = Ed25519PrivateKeyParameters(random)
-val seed = private.encoded
-val public = private.generatePublicKey().encoded
+val mldsaSeed = ByteArray(32).also(random::nextBytes)
+val ed25519Seed = ByteArray(32).also(random::nextBytes)
+val public = publicKeyOf(mldsaSeed, ed25519Seed)
 ```
 
-It serializes the generated material into an OpenSSH-v1 container encrypted with the vault-key passphrase (`aes256-ctr` and `bcrypt_pbkdf`), which is held only in memory for the session. The Settings screen stores a non-secret work factor selected from `128`, `256`, `512`, `1024`, `2048`, `4096`, or `8192`; the default is 128. The selected value applies to newly generated Vault Keys and associated keys only. Its private blob includes random duplicate check integers, `ssh-ed25519`, the public key, `seed || public`, a comment containing `createdAt`, and standard OpenSSH sequential padding, with `createdAt` as its comment. The outer public-key blob is written unencrypted, so the public key and its SHA-256 fingerprint are derived on demand without the passphrase rather than stored.
+The seeds are always fresh: the specification forbids reusing a component key, so a hybrid is never built from an existing Ed25519 key. Bouncy Castle 1.79 has no public constructor that builds an ML-DSA key from its seed, so `publicKeyOf` supplies the seed as the generator's only random read and fails if the generator asks for anything else.
+
+It serializes the generated material into an OpenSSH-v1 container encrypted with the vault-key passphrase (`aes256-ctr` and `bcrypt_pbkdf`), which is held only in memory for the session. The Settings screen stores a non-secret work factor selected from `128`, `256`, `512`, `1024`, `2048`, `4096`, or `8192`; the default is 128. The selected value applies to newly generated Vault Keys and associated keys only. Its private blob includes random duplicate check integers, `ssh-mldsa44-ed25519`, the public key, `ML-DSA seed || Ed25519 seed`, a comment containing `createdAt`, and standard OpenSSH sequential padding, with `createdAt` as its comment. The outer public-key blob is written unencrypted, so the public key and its SHA-256 fingerprint are derived on demand without the passphrase rather than stored.
 
 The work factor is bounded to `128`–`8192` on every path, and the bounds are enforced in two places:
 
@@ -138,7 +145,7 @@ The practical consequence for import: an out-of-band key is refused at the **Pas
 
 ### Important distinction
 
-A generated associated key has the same Ed25519 `seed || public` representation, so it *could* be parsed and passed through `Seedify.toMnemonic` later. Associated-key creation does not derive anything but the key container; its Nostr identity is rebuilt on demand whenever a backup record needs to be signed.
+A generated associated key has the same container layout, so it *could* be parsed and passed through `Seedify.toMnemonic` later. Associated-key creation does not derive anything but the key container; its Nostr identity is rebuilt on demand whenever a backup record needs to be signed.
 
 ```text
 Imported vault key:
@@ -158,11 +165,13 @@ A mnemonic is an intermediate representation of a key's SSH seed, not a persiste
 
 `app/src/test/java/app/zenten/vault/crypto/SshKeyCodecTest.kt` verifies that the implementation:
 
-- extracts the expected seed, public key, fingerprint, and 24-word mnemonic from a known OpenSSH fixture encrypted at the 128-round floor;
+- extracts the expected seed, public key, fingerprint, and 24-word mnemonic from a hybrid key generated by OpenSSH 10.7 at the 128-round floor, and never uses the ML-DSA half as the root;
+- reproduces the example public key published in the IETF draft from its two seeds;
+- rejects `ssh-ed25519` keys, and a key type altered in either the outer header or the encrypted section, with `UnsupportedKeyTypeException`;
 - decrypts the supported bcrypt/AES-CTR fixture and rejects missing or incorrect passphrases;
 - rejects a container declaring a work factor below `128` or above `8192` on every metadata-only path and on full parsing, accepts both ends of the band as positive controls, and accepts a non-menu value such as `200` inside it; an out-of-band container raises the typed `UnsupportedKdfRoundsException` carrying its declared count;
 - normalizes PEM, raw Base64, and supported JSON-wrapped input consistently, and ignores public metadata appended after a PEM export;
-- rejects a container whose seed does not match its advertised public key, mutated check integers or padding, and a private section that is not a whole number of AES blocks — each variant keeps every structural check intact, so only the seed/public-key binding or the alignment check catches it; and
+- rejects a container in which either seed does not match the advertised public key or the two seeds are swapped, mutated check integers or padding, and a private section that is not a whole number of AES blocks — each variant keeps every structural check intact, so only the seed/public-key binding or the alignment check catches it; and
 - rejects unencrypted OpenSSH private keys and creates a passphrase-encrypted associated key whose comment is the allocated creation ID.
 
 Compatibility vectors are in `app/src/test/resources/golden/crypto-vectors.json`; their chain is documented in `app/src/test/resources/golden/README.md`.

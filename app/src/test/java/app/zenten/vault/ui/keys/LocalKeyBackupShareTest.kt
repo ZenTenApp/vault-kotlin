@@ -52,7 +52,7 @@ class LocalKeyBackupShareTest {
         val pem = requireNotNull(javaClass.getResourceAsStream("/golden/crypto-vectors.json"))
             .bufferedReader()
             .use { it.readText() }
-        val encodedKey = Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+        val encodedKey = Regex("\\\"encryptedHybridPem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
             .find(pem)!!
             .groupValues[1]
             .replace("\\n", "\n")
@@ -142,7 +142,7 @@ class LocalKeyBackupShareTest {
             .bufferedReader()
             .use { it.readText() }
             .let { json ->
-                Regex("\\\"encryptedEd25519Pem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+                Regex("\\\"encryptedHybridPem\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
                     .find(json)!!
                     .groupValues[1]
                     .replace("\\n", "\n")
@@ -161,10 +161,10 @@ class LocalKeyBackupShareTest {
     ) : LocalKeyBackupShare.Target
 
     private companion object {
-        /** Passphrase protecting the golden `encryptedEd25519Pem` vector. */
+        /** Passphrase protecting the golden `encryptedHybridPem` vector. */
         val GOLDEN_PASSPHRASE = "phase1-test-passphrase".toCharArray()
 
         /** NIP-06 npub of the golden key's seed, from `crypto-vectors.json`. */
-        const val GOLDEN_NPUB = "npub1jnmxa9a3z7tkej876gc56h6lc79hys20amrrmug8m3qarr9xgglq788y5w"
+        const val GOLDEN_NPUB = "npub1xrd7ynrmvwefkqegrdkel7lr00h9c5kaqgc2djw3kw93e86slcdsyuujve"
     }
 }

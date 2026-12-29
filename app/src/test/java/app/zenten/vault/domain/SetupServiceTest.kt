@@ -173,7 +173,7 @@ class SetupServiceTest {
         val result = fixture.service.retryGeneratedVaultKeyBackup()
 
         assertFalse(result.isSuccess)
-        assertTrue(result.exceptionOrNull()?.message?.contains("Brave") == true)
+        assertTrue(result.exceptionOrNull()?.message?.contains("Chain Sync") == true)
         coVerify(exactly = 1) { fixture.appStorage.setVaultKeyQuorumReached(false) }
         coVerify(exactly = 0) { fixture.appStorage.setSetupComplete() }
     }

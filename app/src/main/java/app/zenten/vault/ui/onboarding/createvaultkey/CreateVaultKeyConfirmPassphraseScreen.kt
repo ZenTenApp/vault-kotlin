@@ -31,7 +31,7 @@ import app.zenten.vault.ui.components.VaultPillButton
  *
  * - on a mismatch nothing is generated and an inline error is shown, so a typo
  *   can never be baked into the VaultKey;
- * - on a match a fresh Ed25519 OpenSSH key encrypted with that passphrase is
+ * - on a match a fresh ssh-mldsa44-ed25519 OpenSSH key encrypted with that passphrase is
  *   generated, saved locally, backed up to every configured source, and the
  *   wizard advances to the next step.
  *

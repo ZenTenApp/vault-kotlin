@@ -172,11 +172,11 @@ class OnboardingViewModelTest {
         assertTrue(recreated.viewModel.state.value.canRetryStoredVaultKey)
     }
 
-    /** Real passphrase-encrypted Ed25519 key from the shared golden crypto vectors. */
+    /** Real passphrase-encrypted hybrid key from the shared golden crypto vectors. */
     private fun goldenEncryptedKey(): String {
         val root = Json.parseToJsonElement(
             requireNotNull(javaClass.getResourceAsStream("/golden/crypto-vectors.json")).bufferedReader().use { it.readText() },
         ).jsonObject
-        return root["keys"]!!.jsonObject["encryptedEd25519Pem"]!!.jsonPrimitive.content
+        return root["keys"]!!.jsonObject["encryptedHybridPem"]!!.jsonPrimitive.content
     }
 }
