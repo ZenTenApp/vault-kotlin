@@ -117,11 +117,11 @@ class AppStorageServiceTest {
             // The default round count is owned by SshKeyCodec; reference it so this
             // persistence test does not silently pin a stale value.
             assertEquals(SshKeyCodec.DEFAULT_BCRYPT_PBKDF_ROUNDS, service.sshKdfRounds.first())
-            service.setSshKdfRounds(256)
-            assertEquals(256, service.sshKdfRounds.first())
+            service.setSshKdfRounds(512)
+            assertEquals(512, service.sshKdfRounds.first())
             // A value below the generation floor is no longer selectable, so it must be refused
             // outright rather than persisted and later clamped to a different number.
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { service.setSshKdfRounds(64) } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { service.setSshKdfRounds(128) } }
             assertThrows(IllegalArgumentException::class.java) { runBlocking { service.setSshKdfRounds(16_384) } }
             service.setCreateVaultKeyStep(CreateVaultKeyStep.BACKUP_INTRO)
             assertEquals(CreateVaultKeyStep.BACKUP_INTRO, service.createVaultKeyStep.first())

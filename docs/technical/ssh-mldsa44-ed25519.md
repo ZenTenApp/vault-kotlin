@@ -31,7 +31,7 @@ A hybrid key holds two independent key pairs, ML-DSA-44 and Ed25519. A signature
 
 Both private fields are 64 bytes but mean different things. The parser must check the key type name, never the length, and reject `ssh-ed25519` containers with a clear message.
 
-The passphrase encryption (`aes256-ctr` with `bcrypt`, 128 to 8192 rounds) stays the same.
+The passphrase encryption (`aes256-ctr` with `bcrypt`, 256 to 8192 rounds) works the same way.
 
 ## Associated keys
 

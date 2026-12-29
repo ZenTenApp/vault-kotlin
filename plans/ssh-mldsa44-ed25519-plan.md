@@ -53,7 +53,7 @@ This differs from the proposal in one way: do not expose the ML-DSA seed on `Par
 
 ## 5. Phase 2: Tests and fixtures
 
-- Add `encryptedHybridPem` to `golden/crypto-vectors.json`. Generate it with OpenSSH 10.6 or later: `ssh-keygen -t mldsa44-ed25519 -a 128`. Add it to `tools/gen-golden-vectors.mjs` too, or regenerating will drop it.
+- Add `encryptedHybridPem` to `golden/crypto-vectors.json`. Generate it with OpenSSH 10.6 or later: `ssh-keygen -t mldsa44-ed25519 -a 256`. Add it to `tools/gen-golden-vectors.mjs` too, or regenerating will drop it.
 - Record its Ed25519 seed, fingerprint, 24 words, and Nostr keys. Assert that the words come from the Ed25519 half and **not** the ML-DSA half.
 - Add the draft's example key as a public-key vector.
 - Reject: `ssh-ed25519` containers, the old `ssh-mldsa44-ed25519@openssh.com` type, swapped seeds, and a mismatch in either half.

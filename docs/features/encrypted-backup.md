@@ -100,7 +100,7 @@ Errors, logs, analytics, WorkManager input, and UI status must follow the same r
 | NIP-42 authentication fails | Report authentication failure; fail that relay and do not count it toward quorum. |
 | Relay connection, timeout, or event rejection | Report the corresponding network, timeout, or remote-rejection category rather than authentication failure. |
 | Relay reports the exact event ID already exists | Treat the retry as an idempotently confirmed write. |
-| Remote restore payload is invalid | Try newer/older duplicate candidates as applicable, then skip without altering local keys. A key that does not open with the session passphrase is invalid, as is one whose declared `bcrypt_pbkdf` work factor falls outside 128–8192 rounds. |
+| Remote restore payload is invalid | Try newer/older duplicate candidates as applicable, then skip without altering local keys. A key that does not open with the session passphrase is invalid, as is one whose declared `bcrypt_pbkdf` work factor falls outside 256–8192 rounds. |
 
 ## Key locations
 

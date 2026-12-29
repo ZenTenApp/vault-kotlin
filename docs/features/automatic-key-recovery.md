@@ -32,7 +32,7 @@ A Nostr candidate is eligible only when:
 - author matches the Vault Key-derived Nostr public key;
 - the single `d` tag is a decimal associated-key ID;
 - NIP-44 self-decryption succeeds; and
-- the decrypted value normalizes and parses as an `ssh-mldsa44-ed25519` OpenSSH private key, including a `bcrypt_pbkdf` work factor between 128 and 8192 rounds, with the retained Vault Key passphrase.
+- the decrypted value normalizes and parses as an `ssh-mldsa44-ed25519` OpenSSH private key, including a `bcrypt_pbkdf` work factor between 256 and 8192 rounds, with the retained Vault Key passphrase.
 
 The key name is not part of eligibility. When the event carries a `label` tag its trimmed first value becomes the restored key's name; a missing or blank label is accepted and the key restores without a name.
 
@@ -47,7 +47,7 @@ A Brave candidate is eligible only when:
 - username is a decimal key ID;
 - URL is exactly `https://<keyId>.zenten/`;
 - the record has at most one note; and
-- password normalizes and parses as an `ssh-mldsa44-ed25519` OpenSSH private key, with a `bcrypt_pbkdf` work factor between 128 and 8192 rounds, using the retained Vault Key passphrase.
+- password normalizes and parses as an `ssh-mldsa44-ed25519` OpenSSH private key, with a `bcrypt_pbkdf` work factor between 256 and 8192 rounds, using the retained Vault Key passphrase.
 
 The single note, when present and nonblank, supplies the restored key's name: the note is `label:<key name>`, with no space after the colon, and the name may itself contain spaces. Readers strip the `label:` prefix and use the remainder as written. A note that omits the prefix or carries extra surrounding whitespace restores no name, and a record with no note restores without a name.
 
