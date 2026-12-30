@@ -14,7 +14,7 @@ This page is the quick reference. For the reasons and the derivation details, se
 | Encryption | `aes256-ctr` |
 | Key derivation (KDF) | `bcrypt` |
 | KDF rounds | Minimum 256, maximum 8192, default 256 |
-| Comment | The key's creation ID, for example `1766900000000001`. Not checked on imported keys |
+| Comment | The key's [creation ID](#creation-id), a Unix timestamp in microseconds, for example `1766900000000001`. Not checked on imported keys |
 | Largest accepted input | 16,384 characters |
 | Server support | OpenSSH 10.6 or later, or a service that accepts this key type |
 
@@ -69,7 +69,7 @@ OpenSSH private keys have a comment field, which often holds something like `use
 
 | Case | Comment |
 | --- | --- |
-| Key created by Vault | The key's creation ID, digits only, for example `1766900000000001` |
+| Key created by Vault | The key's [creation ID](#creation-id): the time it was created, as a Unix timestamp in microseconds. Digits only, for example `1766900000000001` |
 | Key imported or restored | Kept exactly as it was. It can hold any text or be empty, and Vault does not check or use it |
 | Public key shown or copied in **Key Details** | None. The line is only the key type and the key |
 
@@ -78,8 +78,10 @@ OpenSSH private keys have a comment field, which often holds something like `use
 
 ### Creation ID
 
-- It is the creation time in milliseconds, multiplied by 1,000, plus a random number from 1 to 999.
-- It identifies the key in Vault and its backups, and sorts the key list. Treat it as an ID, not as an exact time.
+The creation ID is a **Unix timestamp in microseconds**: the time the key was created, counted from 1 January 1970 UTC. For example, `1766900000000001` is 28 December 2025, 05:33:20 UTC.
+
+- The device clock is read in milliseconds, so the last three digits are not measured time. Vault multiplies the milliseconds by 1,000 and adds a random number from 1 to 999.
+- It identifies the key in Vault and its backups, and sorts the key list. It is accurate to the millisecond at best, so treat it as an ID, not as an exact time.
 - An imported or recovered **Vault Key** gets a new ID in Vault, so its ID can differ from the comment in the file.
 
 
