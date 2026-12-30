@@ -15,8 +15,6 @@ This page is the quick reference. For the reasons and the derivation details, se
 | Key derivation (KDF) | `bcrypt` |
 | KDF rounds | Minimum 256, maximum 8192, default 256 |
 | Comment | The key's [creation ID](#creation-id), a Unix timestamp in microseconds, for example `1766900000000001`. Not checked on imported keys |
-| Largest accepted input | 16,384 characters |
-| Server support | OpenSSH 10.6 or later, or a service that accepts this key type |
 
 ## Key type
 
