@@ -6,79 +6,74 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class VaultKeyPassphrasePolicyTest {
-    private fun strength(score: Int) = passphraseStrengthForScore(score)
+    private fun evaluate(passphrase: String) = VaultKeyPassphrasePolicy.evaluate(passphrase)
 
     @Test
-    fun rejects_input_below_the_length_floor_however_strong_it_would_score() {
-        val tooShort = "a".repeat(VaultKeyPassphrasePolicy.MINIMUM_LENGTH - 1)
-
-        val requirements = VaultKeyPassphrasePolicy.evaluate(tooShort, strength(4))
-
-        assertFalse(requirements.hasMinimumLength)
-        assertFalse(requirements.allSatisfied)
-        assertFalse(VaultKeyPassphrasePolicy.isValid(tooShort, strength(4)))
+    fun accepts_a_passphrase_exactly_at_the_length_floor() {
+        assertTrue(VaultKeyPassphrasePolicy.isValid("abcdef1!"))
     }
 
     @Test
-    fun rejects_a_long_but_guessable_passphrase() {
-        val guessable = "vaultkey1234!"
+    fun reports_each_broken_rule_independently() {
+        assertEquals(VaultKeyPassphraseRequirements(false, true, true), evaluate("abcde1!"))
+        assertEquals(VaultKeyPassphraseRequirements(true, false, true), evaluate("abcdefg!"))
+        assertEquals(VaultKeyPassphraseRequirements(true, true, false), evaluate("abcdefg1"))
+        assertEquals(VaultKeyPassphraseRequirements(false, false, false), evaluate(""))
+        assertFalse(VaultKeyPassphrasePolicy.isValid("abcdefg1"))
+    }
 
-        val requirements = VaultKeyPassphrasePolicy.evaluate(guessable, strength(2))
+    @Test
+    fun counts_code_points_rather_than_utf16_units() {
+        // U+1F600 is one code point but two Chars, so this is 7 code points in 8 Chars.
+        val sevenCodePoints = "abcde1\uD83D\uDE00"
+
+        assertEquals(8, sevenCodePoints.length)
+        assertFalse(evaluate(sevenCodePoints).hasMinimumLength)
+        assertTrue(VaultKeyPassphrasePolicy.isValid("f$sevenCodePoints"))
+    }
+
+    @Test
+    fun only_ascii_digits_satisfy_the_number_rule() {
+        // Arabic-Indic three: neither a number for this rule nor a special character.
+        val requirements = evaluate("abcdefg\u0663")
 
         assertTrue(requirements.hasMinimumLength)
-        assertFalse(requirements.hasSufficientStrength)
-        assertFalse(requirements.allSatisfied)
+        assertFalse(requirements.hasNumber)
+        assertFalse(requirements.hasSpecialCharacter)
     }
 
     @Test
-    fun rejects_a_strength_score_one_bucket_below_the_floor() {
-        val justBelow = strength(VaultKeyPassphrasePolicy.MINIMUM_STRENGTH_SCORE - 1)
-
-        assertFalse(VaultKeyPassphrasePolicy.isValid("a".repeat(20), justBelow))
+    fun symbols_and_punctuation_in_any_script_are_special() {
+        // Euro sign, Arabic question mark, and an emoji alongside common ASCII symbols.
+        listOf("!", "_", "-", "^", "`", "$", "\"", "\u20AC", "\u061F", "\uD83D\uDE00").forEach {
+            assertTrue(evaluate(it).hasSpecialCharacter, it)
+        }
     }
 
     @Test
-    fun treats_an_unmeasured_passphrase_as_not_yet_strong_enough() {
-        val pending = "correct horse battery"
-
-        val requirements = VaultKeyPassphrasePolicy.evaluate(pending, strength = null)
-
-        // The length rule can already be satisfied while the estimator is still running.
-        assertTrue(requirements.hasMinimumLength)
-        assertFalse(requirements.hasSufficientStrength)
-        assertFalse(requirements.allSatisfied)
-    }
-
-    @Test
-    fun accepts_a_passphrase_that_meets_both_rules_at_their_boundaries() {
-        val atLengthFloor = "a".repeat(VaultKeyPassphrasePolicy.MINIMUM_LENGTH)
-        val atStrengthFloor = strength(VaultKeyPassphrasePolicy.MINIMUM_STRENGTH_SCORE)
-
-        assertTrue(VaultKeyPassphrasePolicy.isValid(atLengthFloor, atStrengthFloor))
-    }
-
-    @Test
-    fun does_not_require_character_class_composition() {
-        // A long passphrase carrying no digit or symbol must be able to satisfy the
-        // policy. The composition rules that used to reject it are exactly what pushed
-        // users toward the predictable mutations a strength estimator catches.
-        val allLowercase = "correcthorsebatterystaple"
-
-        assertTrue(
-            VaultKeyPassphrasePolicy.isValid(
-                allLowercase,
-                strength(VaultKeyPassphrasePolicy.MINIMUM_STRENGTH_SCORE),
-            ),
+    fun letters_accents_and_invisible_characters_are_not_special() {
+        val notSpecial = mapOf(
+            "precomposed e-acute" to "\u00E9",
+            "e followed by a combining accent" to "e\u0301",
+            "Arabic letter" to "\u0634",
+            "space" to " ",
+            "non-breaking space" to "\u00A0",
+            "tab" to "\t",
+            "zero-width joiner" to "\u200D",
+            "unpaired surrogate" to "\uD83D",
         )
+
+        notSpecial.forEach { (name, text) -> assertFalse(evaluate(text).hasSpecialCharacter, name) }
     }
 
     @Test
-    fun applies_the_length_floor_without_measuring() {
-        assertEquals(
-            VaultKeyPassphrasePolicy.MINIMUM_LENGTH,
-            "a".repeat(VaultKeyPassphrasePolicy.MINIMUM_LENGTH).length,
-        )
-        assertTrue(VaultKeyPassphrasePolicy.hasMinimumLength("a".repeat(VaultKeyPassphrasePolicy.MINIMUM_LENGTH)))
-        assertFalse(VaultKeyPassphrasePolicy.hasMinimumLength("a".repeat(VaultKeyPassphrasePolicy.MINIMUM_LENGTH - 1)))
+    fun spaces_count_toward_length() {
+        assertTrue(VaultKeyPassphrasePolicy.isValid("ab cd 1!"))
+        assertFalse(VaultKeyPassphrasePolicy.isValid("my vault 1"))
+    }
+
+    @Test
+    fun has_no_maximum_length() {
+        assertTrue(VaultKeyPassphrasePolicy.isValid("a".repeat(5_000) + "1!"))
     }
 }

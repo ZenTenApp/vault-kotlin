@@ -74,7 +74,7 @@ fun SshSetupScreen(
     // rendered. The bcrypt round count is public container metadata, never key material.
     var clipboardError by remember { mutableStateOf<PasteError?>(null) }
     val state by viewModel.state.collectAsState()
-    val passphraseFeedback by viewModel.passphraseFeedback.collectAsState()
+    val passphraseRejected by viewModel.passphraseRejected.collectAsState()
     // Once the key is committed only the backup is missing, so the two paste/derive steps are
     // not meaningful: show the retry (in this process or a resumed one) instead.
     val resumingPendingBackup = state.canRetryStoredVaultKey && !state.completed
@@ -98,10 +98,10 @@ fun SshSetupScreen(
         }
     }
 
-    // The measurement belongs to this step only; dropping it keeps a stale rating from being
-    // shown for a passphrase that is no longer in the field.
+    // The refusal belongs to this step only; dropping it keeps a stale message from being shown
+    // for a passphrase that is no longer in the field.
     DisposableEffect(step) {
-        onDispose { if (step == SetupStep.PASSPHRASE) viewModel.clearPassphraseFeedback() }
+        onDispose { if (step == SetupStep.PASSPHRASE) viewModel.clearPassphraseRejection() }
     }
 
     // Returning to the key step discards the imported key and any typed passphrase, so
@@ -109,7 +109,7 @@ fun SshSetupScreen(
     val back: () -> Unit = {
         if (step == SetupStep.PASSPHRASE) {
             viewModel.clearError()
-            viewModel.clearPassphraseFeedback()
+            viewModel.clearPassphraseRejection()
             keyInput = ""
             passphrase = ""
             step = SetupStep.PRIVATE_KEY
@@ -224,10 +224,9 @@ fun SshSetupScreen(
                         value = passphrase,
                         onValueChange = {
                             passphrase = it
-                            viewModel.onPassphraseChanged(it)
+                            viewModel.clearPassphraseRejection()
                         },
-                        measured = passphraseFeedback.measured,
-                        rejectedAsWeak = passphraseFeedback.rejectedAsWeak,
+                        rejected = passphraseRejected,
                         enabled = !state.inProgress,
                     )
                 }

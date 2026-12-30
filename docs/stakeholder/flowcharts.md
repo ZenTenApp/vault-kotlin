@@ -39,8 +39,8 @@ flowchart TD
     RecoverSecrets --> RecoverValid{"24 values in range with valid BIP-39 checksum?"}
     RecoverValid -->|No| RecoverSecrets
     RecoverValid -->|Yes| RecoverPassphrase["Enter VaultKey passphrase"]
-    RecoverPassphrase --> RecoverStrength{"Passphrase meets the creation policy (12+ characters and strength floor)?"}
-    RecoverStrength -->|No| RecoverWeak["Show the strength meter and a refusal; query no source"]
+    RecoverPassphrase --> RecoverStrength{"Passphrase meets the creation policy (8+ characters, a number, and a special character)?"}
+    RecoverStrength -->|No| RecoverWeak["Show the unmet rules and a refusal; query no source"]
     RecoverWeak --> RecoverPassphrase
     RecoverStrength -->|Yes| RecoverSources["Query enabled Nostr relay and Brave Sync sources for the vaultkey record"]
     RecoverSources -->|"Missing / network / invalid passphrase / out-of-band KDF rounds in every copy"| RecoverError["Show safe error and allow retry"]
@@ -50,9 +50,9 @@ flowchart TD
     RecoverSession --> Keys
     Welcome -->|"Create VaultKey"| CreateIntro["Getting Started: unrecoverable-loss warning + consent gate"]
     CreateIntro -->|"Back"| Welcome
-    CreateIntro -->|"Confirm (consent checked)"| CreatePassphrase["Create Passphrase: met length requirement disappears after 2-second success feedback"]
+    CreateIntro -->|"Confirm (consent checked)"| CreatePassphrase["Create Passphrase: three rule rows tick off live and stay visible"]
     CreatePassphrase -->|"Back"| CreateIntro
-    CreatePassphrase -->|"Confirm (minimum 12 characters; strength meter at or above the policy floor)"| CreateConfirm["Re-enter Passphrase"]
+    CreatePassphrase -->|"Confirm (8+ characters, a number, and a special character)"| CreateConfirm["Re-enter Passphrase"]
     CreateConfirm -->|"Back"| CreatePassphrase
     CreateConfirm -->|"Verify"| CreateMatch{"Re-entry matches the chosen passphrase?"}
     CreateMatch -->|No| CreateMismatch["Inline error; nothing created"]
@@ -128,8 +128,8 @@ flowchart TD
     KeyFormat -->|No| PasteError
     KeyFormat -->|Formatted key, work factor outside the band| RoundsError["Show the declared rounds and the accepted band, then remain on paste step"]
     KeyFormat -->|Yes| Passphrase["Keep key off-screen and enter key passphrase"]
-    Passphrase --> Strength{"Passphrase meets the creation policy (12+ characters and strength floor)?"}
-    Strength -->|No| Weak["Show the strength meter and a refusal; store nothing"]
+    Passphrase --> Strength{"Passphrase meets the creation policy (8+ characters, a number, and a special character)?"}
+    Strength -->|No| Weak["Show the unmet rules and a refusal; store nothing"]
     Weak --> Passphrase
     Strength -->|Yes| Validate{"Key and passphrase valid?"}
     Validate -->|No| Error["Show safe error and remain on setup"]

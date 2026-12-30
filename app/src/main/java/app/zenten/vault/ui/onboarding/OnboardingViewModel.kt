@@ -8,7 +8,6 @@ import app.zenten.vault.domain.SetupService
 import app.zenten.vault.domain.VaultKeyPersistedException
 import app.zenten.vault.domain.VaultKeySession
 import app.zenten.vault.domain.newKeyCreatedAt
-import app.zenten.vault.ui.onboarding.createvaultkey.PassphraseStrengthChecker
 import app.zenten.vault.ui.onboarding.createvaultkey.VaultKeyPassphrasePolicy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -25,23 +24,14 @@ class OnboardingViewModel @Inject constructor(
     private val setupService: SetupService,
     private val vaultKeySession: VaultKeySession,
     private val clock: Clock,
-    private val passphraseStrengthChecker: PassphraseStrengthChecker,
 ) : ViewModel() {
     private val _state = MutableStateFlow(OnboardingState())
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
 
-    /**
-     * Feedback for the passphrase typed on the import step.
-     *
-     * Held apart from [OnboardingState] because strength measurement arrives asynchronously and
-     * must not disturb the setup progress/error state it sits beside.
-     */
-    private val _passphraseFeedback = MutableStateFlow(PassphraseFeedback())
-    val passphraseFeedback: StateFlow<PassphraseFeedback> = _passphraseFeedback.asStateFlow()
+    private val _passphraseRejected = MutableStateFlow(false)
 
-    private val passphraseMeter = OnboardingPassphraseMeter(viewModelScope) { measured ->
-        _passphraseFeedback.value = _passphraseFeedback.value.copy(measured = measured)
-    }
+    /** True when the last submit was refused because the passphrase breaks the VaultKey rules. */
+    val passphraseRejected: StateFlow<Boolean> = _passphraseRejected.asStateFlow()
 
     init {
         // A launch that resumed a stored, still-unbacked imported Vault Key routes here without
@@ -55,54 +45,28 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Schedules the debounced strength preview for the passphrase being typed.
-     *
-     * The preview never unlocks the submit on its own; [performSetup] re-measures and enforces
-     * the policy, so acceptance cannot depend on how quickly the preview caught up.
-     */
-    fun onPassphraseChanged(passphrase: String) {
-        _passphraseFeedback.value = _passphraseFeedback.value.copy(rejectedAsWeak = false)
-        passphraseMeter.onChanged(passphrase, passphraseStrengthChecker)
-    }
-
-    /** Drops the cached measurement when the passphrase step leaves the screen. */
-    fun clearPassphraseFeedback() {
-        passphraseMeter.clear()
-        _passphraseFeedback.value = PassphraseFeedback()
+    /** Hides the refusal once the passphrase is edited or its step leaves the screen. */
+    fun clearPassphraseRejection() {
+        _passphraseRejected.value = false
     }
 
     fun performSetup(keyInput: String, passphrase: String) {
         if (_state.value.inProgress) return
-        _state.value = OnboardingState(inProgress = true, stage = "Validating SSH key…")
-        viewModelScope.launch {
-            // Measure before touching the key so a weak passphrase is refused before any
-            // bcrypt work or persistence, and so the refusal can show its explanation.
-            val measured = passphraseStrengthChecker.measure(passphrase)
-            _passphraseFeedback.value = PassphraseFeedback(
-                measured = MeasuredPassphrase(measured),
-            )
-            if (!VaultKeyPassphrasePolicy.isValid(passphrase, measured)) {
-                // Parsing would succeed here, so the refusal is reported as a passphrase problem
-                // rather than a wrong key: the imported key stays on the step for a retry.
-                _passphraseFeedback.value = PassphraseFeedback(
-                    measured = MeasuredPassphrase(measured),
-                    rejectedAsWeak = true,
-                )
-                _state.value = OnboardingState()
-                return@launch
-            }
-            performSetupAfterPassphraseCheck(keyInput, passphrase)
+        // Checked before touching the key, so a refusal costs no bcrypt work and stores nothing.
+        // It is reported as a passphrase problem, not a wrong key, and the imported key stays on
+        // the step for a retry.
+        if (!VaultKeyPassphrasePolicy.isValid(passphrase)) {
+            _state.value = OnboardingState()
+            _passphraseRejected.value = true
+            return
         }
+        _passphraseRejected.value = false
+        _state.value = OnboardingState(inProgress = true, stage = "Validating SSH key…")
+        viewModelScope.launch { performSetupAfterPassphraseCheck(keyInput, passphrase) }
     }
 
-    /**
-     * Runs the import once the passphrase has cleared the policy.
-     *
-     * Suspends rather than launching, so the caller's pending state and the strength refusal
-     * above are all part of the same [viewModelScope] launch and a test can observe them in order.
-     */
-    internal suspend fun performSetupAfterPassphraseCheck(keyInput: String, passphrase: String) {
+    /** Runs the import once the passphrase has cleared the policy. */
+    private suspend fun performSetupAfterPassphraseCheck(keyInput: String, passphrase: String) {
         runCatching {
             // Parsing stays outside the service call, so a wrong key or passphrase fails here
             // before anything is persisted and must not offer the stored-key retry.
@@ -168,17 +132,4 @@ data class OnboardingState(
     val error: String? = null,
     /** True when the imported key is stored locally and only its remote backup is missing. */
     val canRetryStoredVaultKey: Boolean = false,
-)
-
-/**
- * Passphrase-step feedback for the import and recovery screens.
- *
- * [measured] carries the estimator's projection so the meter and its sheet work; it therefore
- * holds passphrase fragments while the step is on screen. It is never persisted or logged and is
- * dropped when the step leaves.
- */
-data class PassphraseFeedback(
-    val measured: MeasuredPassphrase? = null,
-    /** True when a submit was refused because the passphrase failed the strength policy. */
-    val rejectedAsWeak: Boolean = false,
 )

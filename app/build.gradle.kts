@@ -176,10 +176,6 @@ dependencies {
     implementation(libs.quartz)
     // Pin the secp256k1 android JNI ABI explicitly (also a Quartz transitive).
     implementation(libs.secp256k1.kmp.jni.android)
-    // zxcvbn estimates how many guesses a VaultKey passphrase would cost an attacker.
-    // The passphrase is the only secret protecting a VaultKey backup that may already be
-    // published to public relays, so strength is measured rather than pattern-matched.
-    implementation(libs.zxcvbn)
     // ZXing core encodes the key QR code shown on key and VaultKey detail screens and
     // decodes the one scanned by "Login with QR Code".
     implementation(libs.zxing.core)

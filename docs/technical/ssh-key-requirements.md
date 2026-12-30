@@ -10,7 +10,7 @@ This page is the quick reference. For the reasons and the derivation details, se
 | --- | --- |
 | Key type | `ssh-mldsa44-ed25519` only |
 | File format | OpenSSH private key (`openssh-key-v1`) holding exactly one key |
-| Passphrase | Required. 12 to 256 characters, with a strength score of at least 3 out of 4 |
+| Passphrase | Required. At least 8 characters, with at least one number and one special character |
 | Encryption | `aes256-ctr` |
 | Key derivation (KDF) | `bcrypt` |
 | KDF rounds | Minimum 256, maximum 8192, default 256 |
@@ -37,14 +37,15 @@ A key without a passphrase is always rejected.
 
 | Rule | Value |
 | --- | --- |
-| Minimum length | 12 characters |
-| Maximum length | 256 characters. Longer ones cannot be scored, so they count as too weak |
-| Strength | A [zxcvbn](https://github.com/dropbox/zxcvbn) score of 3 or 4 (the scale is 0 to 4). `zenten`, `vault`, and `vaultkey` count as easy-to-guess words |
-| Character types | No rule. Uppercase letters, digits, and symbols are not required |
-| Spaces | Allowed, and they count. Vault does not trim the passphrase |
+| Minimum length | 8 characters |
+| Maximum length | None |
+| Number | At least one ASCII digit, `0` to `9`. Digits from other scripts are allowed but do not count |
+| Special character | At least one punctuation mark, symbol, or emoji, in any script. Letters, numbers, accents, spaces, and invisible characters do not count |
+| Spaces | Allowed, and they count toward length only. Vault does not trim the passphrase |
 
-- Length is counted the way Kotlin counts it, so most emoji count as 2 characters.
-- The length and strength rules apply when the user **creates**, **pastes or scans**, or **recovers** a Vault Key. An imported key with a weaker passphrase is refused even if the passphrase is correct.
+- Length is counted in Unicode code points, so a simple emoji counts as 1. Some combined emoji, such as families and flags, count as more.
+- Vault does not estimate strength, so a predictable passphrase that meets the rules is accepted.
+- These rules apply when the user **creates**, **pastes or scans**, or **recovers** a Vault Key. An imported key whose passphrase breaks a rule is refused even if the passphrase is correct.
 - A new associated key is encrypted with the Vault Key's passphrase, so it has no separate one.
 - The passphrase is never stored on the device or in a backup. It is held in memory while the session is unlocked.
 
@@ -89,8 +90,7 @@ If a rule changes, update this page in the same change.
 | Rule | Source |
 | --- | --- |
 | Type, format, cipher, rounds, comment, input size | `crypto/SshKeyCodec.kt` |
-| Passphrase length and minimum score | `ui/onboarding/createvaultkey/VaultKeyPassphrasePolicy.kt` |
-| Passphrase scoring and 256-character maximum | `ui/onboarding/createvaultkey/PassphraseStrengthChecker.kt` |
+| Passphrase length, number, and special character | `ui/onboarding/createvaultkey/VaultKeyPassphrasePolicy.kt` |
 | Key name, 99-key limit | `domain/KeyService.kt` |
 | Creation ID | `domain/KeyId.kt` |
 | Paste and QR checks | `ui/onboarding/ImportedKeyValidation.kt` |
