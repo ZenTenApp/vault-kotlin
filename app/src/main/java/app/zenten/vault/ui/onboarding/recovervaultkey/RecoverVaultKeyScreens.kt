@@ -288,16 +288,16 @@ fun RecoverVaultKeyPassphraseScreen(
 ) {
     var passphrase by remember { mutableStateOf("") }
     val state by viewModel.state.collectAsState()
-    val passphraseFeedback by viewModel.passphraseFeedback.collectAsState()
+    val passphraseRejected by viewModel.passphraseRejected.collectAsState()
     LaunchedEffect(state.completed) {
         if (state.completed) navController.navigate(VaultDestinations.KEYS) {
             popUpTo(VaultDestinations.GET_STARTED) { inclusive = true }
         }
     }
-    // The measurement lives only while this step is composed, so a rating for text that has left
-    // the field cannot linger when the user backs out and returns.
+    // The refusal lives only while this step is composed, so it cannot linger for text that has
+    // left the field when the user backs out and returns.
     DisposableEffect(Unit) {
-        onDispose { viewModel.clearPassphraseFeedback() }
+        onDispose { viewModel.clearPassphraseRejection() }
     }
     Column(
         modifier = Modifier.fillMaxSize().imePadding().padding(16.dp),
@@ -318,11 +318,10 @@ fun RecoverVaultKeyPassphraseScreen(
             value = passphrase,
             onValueChange = {
                 passphrase = it
-                viewModel.onPassphraseChanged(it)
+                viewModel.clearPassphraseRejection()
                 viewModel.clearError()
             },
-            measured = passphraseFeedback.measured,
-            rejectedAsWeak = passphraseFeedback.rejectedAsWeak,
+            rejected = passphraseRejected,
             enabled = !state.inProgress,
             label = "VaultKey Passphrase",
         )

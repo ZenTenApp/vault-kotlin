@@ -1,60 +1,84 @@
 package app.zenten.vault.ui.onboarding.createvaultkey
 
-/**
- * The independently displayable results of the VaultKey passphrase rules.
- *
- * Only two rules survive: a length floor that can be checked for free on every
- * keystroke, and a guessability floor that needs [PassphraseStrengthChecker].
- *
- * Character-class composition rules (an uppercase letter, a lowercase letter, a
- * digit, a symbol) were deliberately removed. NIST SP 800-63B advises against them,
- * and they actively harm this product: they force users toward exactly the
- * predictable mutations — `Password1!`, `P@ssw0rd` — that a strength estimator
- * already rejects, while pushing long multi-word passphrases out for lacking a digit.
- */
+/** The independently displayable results of the VaultKey passphrase rules. */
 internal data class VaultKeyPassphraseRequirements(
     val hasMinimumLength: Boolean,
-    val hasSufficientStrength: Boolean,
+    val hasNumber: Boolean,
+    val hasSpecialCharacter: Boolean,
 ) {
     val allSatisfied: Boolean
-        get() = hasMinimumLength && hasSufficientStrength
+        get() = hasMinimumLength && hasNumber && hasSpecialCharacter
 }
 
-/** Rules applied only when choosing a passphrase for an in-app generated VaultKey. */
+/**
+ * Rules for the passphrase of a created, imported, or recovered VaultKey.
+ *
+ * These are fixed composition rules, not a strength estimate: a predictable passphrase such as
+ * `Password1!` satisfies them. That trade-off is recorded in `docs/technical/security-model.md`.
+ */
 internal object VaultKeyPassphrasePolicy {
+    /** Length floor, counted in Unicode code points (see [evaluate]). */
+    const val MINIMUM_LENGTH = 8
+
     /**
-     * Length floor for the chosen passphrase.
+     * Checks every rule. Cheap enough to run on each keystroke.
      *
-     * NIST's 8-character minimum assumes a rate-limited online login. This passphrase
-     * instead protects an offline-crackable key, so the floor is deliberately higher.
+     * Works on code points rather than `Char`s because Kotlin stores most emoji as two `Char`s
+     * (a surrogate pair), which would otherwise count as two characters.
      */
-    const val MINIMUM_LENGTH = 12
+    fun evaluate(passphrase: CharSequence): VaultKeyPassphraseRequirements {
+        var length = 0
+        var hasNumber = false
+        var hasSpecialCharacter = false
+        var index = 0
+        while (index < passphrase.length) {
+            val codePoint = Character.codePointAt(passphrase, index)
+            length++
+            // ASCII only: digits from other scripts are allowed but do not satisfy this rule.
+            if (codePoint in '0'.code..'9'.code) hasNumber = true
+            if (isSpecialCharacter(codePoint)) hasSpecialCharacter = true
+            index += Character.charCount(codePoint)
+        }
+        return VaultKeyPassphraseRequirements(
+            hasMinimumLength = length >= MINIMUM_LENGTH,
+            hasNumber = hasNumber,
+            hasSpecialCharacter = hasSpecialCharacter,
+        )
+    }
+
+    fun isValid(passphrase: CharSequence): Boolean = evaluate(passphrase).allSatisfied
 
     /**
-     * Lowest accepted zxcvbn bucket. Bucket 3 is described by zxcvbn as "safely
-     * unguessable" against an offline attack that assumes a salted, slow hash
-     * function — which is exactly the `bcrypt_pbkdf` KDF protecting the VaultKey.
-     * Raise to 4 to demand the "very unguessable" bucket.
-     */
-    const val MINIMUM_STRENGTH_SCORE = 3
-
-    /**
-     * Combines the free length rule with a strength measurement.
+     * True for punctuation, symbols, and emoji in any script.
      *
-     * A null [strength] means "not measured yet", not "weak", so the caller can show
-     * the length rule as satisfied while the estimator is still running.
+     * Written as an exclusion list so that an emoji newer than the device's Unicode tables, which
+     * Android reports as `UNASSIGNED`, still counts. Otherwise a passphrase accepted on a new
+     * phone could be refused when recovering the same VaultKey on an older one.
      */
-    fun evaluate(passphrase: CharSequence, strength: PassphraseStrength?) = VaultKeyPassphraseRequirements(
-        hasMinimumLength = hasMinimumLength(passphrase),
-        hasSufficientStrength = strength != null && strength.score >= MINIMUM_STRENGTH_SCORE,
-    )
-
-    /**
-     * Cheap first-stage rule, also used to skip measurement entirely for input that
-     * could never be accepted.
-     */
-    fun hasMinimumLength(passphrase: CharSequence): Boolean = passphrase.length >= MINIMUM_LENGTH
-
-    fun isValid(passphrase: CharSequence, strength: PassphraseStrength?): Boolean =
-        evaluate(passphrase, strength).allSatisfied
+    private fun isSpecialCharacter(codePoint: Int): Boolean = when (Character.getType(codePoint).toByte()) {
+        Character.UPPERCASE_LETTER,
+        Character.LOWERCASE_LETTER,
+        Character.TITLECASE_LETTER,
+        Character.MODIFIER_LETTER,
+        Character.OTHER_LETTER,
+        // Numbers in any script, including forms such as "½".
+        Character.DECIMAL_DIGIT_NUMBER,
+        Character.LETTER_NUMBER,
+        Character.OTHER_NUMBER,
+        // Accents can be stored separately from their letter, so "é" may arrive as "e" + a mark.
+        // Counting the mark would make an ordinary accented letter look special.
+        Character.NON_SPACING_MARK,
+        Character.COMBINING_SPACING_MARK,
+        Character.ENCLOSING_MARK,
+        // Whitespace and invisible characters.
+        Character.SPACE_SEPARATOR,
+        Character.LINE_SEPARATOR,
+        Character.PARAGRAPH_SEPARATOR,
+        Character.CONTROL,
+        Character.FORMAT,
+        // Half of a broken surrogate pair, not a real character.
+        Character.SURROGATE,
+        -> false
+        else -> true
+    }
 }

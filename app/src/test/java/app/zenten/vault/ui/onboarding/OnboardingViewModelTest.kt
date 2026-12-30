@@ -4,9 +4,6 @@ import app.zenten.vault.data.model.Key
 import app.zenten.vault.domain.SetupService
 import app.zenten.vault.domain.VaultKeyPersistedException
 import app.zenten.vault.domain.VaultKeySession
-import app.zenten.vault.ui.onboarding.createvaultkey.PassphraseStrengthChecker
-import app.zenten.vault.ui.onboarding.createvaultkey.VaultKeyPassphrasePolicy
-import app.zenten.vault.ui.onboarding.createvaultkey.passphraseStrengthForScore
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
@@ -26,6 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -47,29 +45,20 @@ class OnboardingViewModelTest {
     /**
      * Builds a harness whose durable "imported backup pending" state defaults to false, so
      * individual tests only state the resume fact they care about.
-     *
-     * The measured strength defaults to a passing bucket so existing tests exercise the import
-     * rather than the new gate; tests that care about the gate set it explicitly.
      */
-    private fun fixture(
-        pendingImport: Boolean = false,
-        score: Int = VaultKeyPassphrasePolicy.MINIMUM_STRENGTH_SCORE,
-    ): Fixture {
+    private fun fixture(pendingImport: Boolean = false): Fixture {
         val setupService = mockk<SetupService>()
         val session = mockk<VaultKeySession>()
-        val strengthChecker = mockk<PassphraseStrengthChecker>()
         coJustRun { session.establish(any()) }
         coEvery { setupService.hasPendingImportedVaultKeyBackup() } returns pendingImport
-        coEvery { strengthChecker.measure(any()) } returns passphraseStrengthForScore(score)
-        return Fixture(setupService, session, strengthChecker)
+        return Fixture(setupService, session)
     }
 
     private inner class Fixture(
         val setupService: SetupService,
         val session: VaultKeySession,
-        val strengthChecker: PassphraseStrengthChecker,
     ) {
-        val viewModel = OnboardingViewModel(setupService, session, clock, strengthChecker)
+        val viewModel = OnboardingViewModel(setupService, session, clock)
 
         /**
          * Waits for the import to finish after it reaches the bcrypt parse.
@@ -84,30 +73,29 @@ class OnboardingViewModelTest {
     }
 
     @Test
-    fun a_weak_passphrase_is_rejected_before_anything_is_persisted() = runTest {
-        val fixture = fixture(score = VaultKeyPassphrasePolicy.MINIMUM_STRENGTH_SCORE - 1)
+    fun a_passphrase_breaking_the_rules_is_rejected_before_anything_is_persisted() = runTest {
+        val fixture = fixture()
 
-        // The key itself is valid, so only the passphrase rule can explain the refusal.
-        fixture.viewModel.performSetup(goldenEncryptedKey(), "phase1-test-passphrase")
+        // The key itself is valid, so only the passphrase rules can explain the refusal.
+        fixture.viewModel.performSetup(goldenEncryptedKey(), "correct horse battery staple")
         advanceUntilIdle()
 
-        val feedback = fixture.viewModel.passphraseFeedback.value
-        assertTrue(feedback.rejectedAsWeak)
-        assertEquals(
-            VaultKeyPassphrasePolicy.MINIMUM_STRENGTH_SCORE - 1,
-            feedback.measured?.strength?.score,
-        )
+        assertTrue(fixture.viewModel.passphraseRejected.value)
+        assertNull(fixture.viewModel.state.value.error)
         assertFalse(fixture.viewModel.state.value.inProgress)
         assertFalse(fixture.viewModel.state.value.canRetryStoredVaultKey)
         coVerify(exactly = 0) { fixture.setupService.performSetup(any()) }
+
+        fixture.viewModel.clearPassphraseRejection()
+        assertFalse(fixture.viewModel.passphraseRejected.value)
     }
 
     @Test
     fun parse_failure_does_not_offer_stored_key_retry() = runTest {
         val fixture = fixture()
 
-        // Long enough to clear the passphrase policy, so the parse failure is what is reported.
-        fixture.viewModel.performSetup("not-an-encrypted-openssh-key", "long-enough-passphrase")
+        // Meets the passphrase rules, so the parse failure is what is reported.
+        fixture.viewModel.performSetup("not-an-encrypted-openssh-key", "valid-passphrase-1")
         fixture.awaitSetupFinished()
 
         val state = fixture.viewModel.state.value
